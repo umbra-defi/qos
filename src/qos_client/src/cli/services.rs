@@ -19,12 +19,11 @@ use qos_core::protocol::{
 			Manifest as ManifestV1, ManifestBuilder, ManifestBuilderError,
 			ManifestEnvelope as ManifestEnvelopeV1, ManifestEnvelopeV0,
 			ManifestEnvelopeV2, ManifestSet, ManifestSetV2, ManifestVersion,
-			MemberPubKey, Namespace, NitroConfig, PatchSet,
-			PivotConfig as PivotConfigV1, QuorumMember, RestartPolicy,
-			ShareGroup, ShareHolderNode, ShareNode, ShareSet, ShareSetV2,
-			VersionedManifest, VersionedManifestEnvelope,
+			MemberPubKey, Namespace, NitroConfig, PatchSet, QuorumMember,
+			RestartPolicy, ShareGroup, ShareHolderNode, ShareNode, ShareSet,
+			ShareSetV2, VersionedManifest, VersionedManifestEnvelope,
 		},
-		envelope::QuorumKeyEnvelope,
+		envelope::{QuorumKeyEnvelope, encode_shard, seal_quorum_key},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
 		reshare::{ReshareOutput, reshare_digest},
@@ -62,10 +61,6 @@ const GENESIS_DR_ARTIFACTS: &str = "genesis_dr_artifacts";
 const DANGEROUS_DEV_BOOT_MEMBER: &str = "DANGEROUS_DEV_BOOT_MEMBER";
 const DANGEROUS_DEV_BOOT_NAMESPACE: &str =
 	"DANGEROUS_DEV_BOOT_MEMBER_NAMESPACE";
-
-type Manifest = ManifestV1;
-type ManifestEnvelope = ManifestEnvelopeV1;
-type PivotConfig = PivotConfigV1;
 
 /// Client errors.
 #[derive(Debug)]
@@ -2671,24 +2666,34 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 ) {
 	// Generate a quorum key
 	let quorum_pair = TripletKey::generate().expect("Failed hybrid key gen");
-	let quorum_public_der = quorum_pair.public_key().to_bytes();
+	let quorum_public = quorum_pair.public_key().to_bytes();
 	let member = QuorumMember {
 		alias: DANGEROUS_DEV_BOOT_MEMBER.to_string(),
-		pub_key: quorum_public_der.clone(),
+		pub_key: quorum_public.clone(),
 	};
 
-	// Shard it with N=2, K=2
-	let shares = qos_crypto::shamir::shares_generate(
-		&quorum_pair.to_master_seed()[..],
-		2,
-		2,
-	)
-	.unwrap();
-	assert_eq!(
-		shares.len(),
-		2,
-		"Error generating shares - did not get exactly two shares."
-	);
+	// Seal the quorum key in an envelope dealt over a one-holder tree: the
+	// quorum member holds the only shard
+	let mut holders = GenesisSet {
+		threshold: 1,
+		members: vec![member.clone()],
+		groups: vec![],
+	}
+	.holder_set()
+	.expect("dangerous_dev_boot: the one-member holder set is valid");
+	let tree =
+		holders.tree().expect("dangerous_dev_boot: the holder tree is valid");
+	let (envelope, mut shards) =
+		seal_quorum_key(quorum_pair.to_master_seed(), &quorum_public, &tree)
+			.expect("dangerous_dev_boot: Failed to seal the quorum key");
+	holders.envelope_digest = Some(envelope.digest().to_vec());
+	let member_path = holders
+		.locate(&member)
+		.expect("dangerous_dev_boot: the member's key has digests")
+		.expect("dangerous_dev_boot: the member holds a shard");
+	let shard = shards
+		.remove(&member_path)
+		.expect("dangerous_dev_boot: the deal has the member's shard");
 
 	// Read in the pivot
 	let pivot_path = pivot_path.as_ref();
@@ -2702,49 +2707,52 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	let mock_pcr = vec![0; 48];
 	// Create a manifest with manifest set of 1
 	// everything below is hardcoded except pivot config
-	let manifest = Manifest {
-		namespace: Namespace {
+	let manifest = ManifestBuilder::v2()
+		.namespace(Namespace {
 			name: DANGEROUS_DEV_BOOT_NAMESPACE.to_string(),
 			nonce: u32::MAX,
-			quorum_key: quorum_public_der,
-		},
-		enclave: NitroConfig {
+			quorum_key: quorum_public,
+		})
+		.enclave(NitroConfig {
 			pcr0: mock_pcr.clone(),
 			pcr1: mock_pcr.clone(),
 			pcr2: mock_pcr.clone(),
 			pcr3: mock_pcr,
 			qos_commit: "mock-qos-commit-ref".to_string(),
 			aws_root_certificate: cert_from_pem(AWS_ROOT_CERT_PEM).unwrap(),
-		},
-		pivot: PivotConfig {
-			hash: sha_256(&pivot),
-			restart,
-			args,
-			bridge_config: host_config,
-			debug_mode: false,
-		},
-		manifest_set: ManifestSet {
+		})
+		.pivot_hash(sha_256(&pivot))
+		.restart_policy(restart)
+		.pivot_args(args)
+		.bridge_config(host_config)
+		.debug_mode(false)
+		// The only member is the quorum member
+		.manifest_set(ManifestSet {
 			threshold: 1,
-			// The only member is the quorum member
 			members: vec![member.clone()],
-		},
-		share_set: ShareSet {
-			threshold: 2,
-			// The only member is the quorum member
-			members: vec![member.clone()],
-		},
-		patch_set: PatchSet { threshold: 0, members: vec![] },
+		})
+		.share_holders(holders)
+		.build()
+		.expect("dangerous_dev_boot: Failed to build the manifest");
+	let VersionedManifest::V2(manifest) = manifest else {
+		unreachable!("ManifestBuilder::v2 builds a v2 manifest");
 	};
 
 	// Create and post the boot standard instruction
 	let manifest_envelope = {
-		let signature =
-			quorum_pair.sign(&manifest.qos_hash()).expect("Failed to sign");
-		Box::new(VersionedManifestEnvelope::V1(ManifestEnvelope {
+		let mut envelope = VersionedManifestEnvelope::V2(ManifestEnvelopeV2 {
 			manifest,
-			manifest_set_approvals: vec![Approval { signature, member }],
+			manifest_set_approvals: vec![],
 			share_set_approvals: vec![],
-		}))
+		});
+		let signature = quorum_pair
+			.sign(&envelope.manifest_hash())
+			.expect("Failed to sign");
+		if let VersionedManifestEnvelope::V2(v2) = &mut envelope {
+			v2.manifest_set_approvals
+				.push(Approval { signature, member: member.clone() });
+		}
+		Box::new(envelope)
 	};
 
 	let (document, ephemeral_public_key) =
@@ -2771,45 +2779,41 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 		)
 	};
 
-	// Create ShareSet approval
+	// Hand the enclave the quorum key envelope the manifest names
+	let resp = request::post(
+		uri,
+		&ProtocolMsg::ProvideQuorumKeyEnvelopeRequest {
+			envelope: envelope.encode(),
+		},
+	)
+	.unwrap();
+	assert!(
+		matches!(resp, ProtocolMsg::ProvideQuorumKeyEnvelopeResponse),
+		"{resp:?}"
+	);
+
+	// Post the member's shard, approving the manifest; the one-holder tree
+	// is satisfied by it
 	let approval = Approval {
 		signature: quorum_pair
 			.sign(&manifest_envelope.manifest_hash())
 			.expect("Failed to sign"),
-		member: QuorumMember {
-			pub_key: quorum_pair.public_key().to_bytes(),
-			alias: DANGEROUS_DEV_BOOT_MEMBER.to_string(),
-		},
+		member,
 	};
-
-	// Post the share a first time. It won't work (1/2 shares aren't enough)
-	let req1 = ProtocolMsg::ProvisionRequest {
+	let req = ProtocolMsg::ProvisionRequest {
 		share: eph_pub
-			.encrypt(&shares[0])
-			.expect("Failed to encrypt share to eph key."),
-		approval: approval.clone(),
-	};
-	let resp1 = request::post(uri, &req1).unwrap();
-	assert!(
-		matches!(
-			resp1,
-			ProtocolMsg::ProvisionResponse { reconstructed: false, .. }
-		),
-		"{resp1:?}"
-	);
-
-	// Post the second share; expected to reconstruct.
-	let req2 = ProtocolMsg::ProvisionRequest {
-		share: eph_pub
-			.encrypt(&shares[1])
+			.encrypt(&encode_shard(&envelope.deal_id, &shard))
 			.expect("Failed to encrypt share to eph key."),
 		approval,
 	};
-	let resp2 = request::post(uri, &req2).unwrap();
-	assert!(matches!(
-		resp2,
-		ProtocolMsg::ProvisionResponse { reconstructed: true, .. }
-	));
+	let resp = request::post(uri, &req).unwrap();
+	assert!(
+		matches!(
+			resp,
+			ProtocolMsg::ProvisionResponse { reconstructed: true, .. }
+		),
+		"{resp:?}"
+	);
 
 	println!("Enclave is provisioned!");
 }
