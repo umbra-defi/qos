@@ -3299,6 +3299,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "umbra_qos_hqc5"
+version = "0.21.0"
+
+[[package]]
 name = "umbra_qos_hybrid"
 version = "0.21.0"
 dependencies = [
