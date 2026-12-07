@@ -22,7 +22,7 @@ use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
-use qos_hybrid::{HybridError, HybridPair, MASTER_SEED_LEN, bytes_os_rng};
+use qos_hybrid::{HybridError, MASTER_SEED_LEN, TripletKey, bytes_os_rng};
 use sha2::Sha512;
 use zeroize::Zeroizing;
 
@@ -209,7 +209,7 @@ fn pair_from_response(
 	response: &[u8],
 	salt: &[u8],
 	passphrase: &[u8],
-) -> Result<HybridPair, OtpError> {
+) -> Result<TripletKey, OtpError> {
 	let passphrase_key = passphrase_key(passphrase, salt)?;
 	let mut input_key =
 		Zeroizing::new(Vec::with_capacity(response.len() + PASSPHRASE_KEY_LEN));
@@ -219,8 +219,8 @@ fn pair_from_response(
 	let mut seed = Zeroizing::new([0u8; MASTER_SEED_LEN]);
 	Hkdf::<Sha512>::new(Some(salt), &input_key)
 		.expand(OTP_SEED_INFO, &mut *seed)
-		.map_err(|_| HybridError::HkdfExpansionFailed)?;
-	HybridPair::from_master_seed(&seed).map_err(Into::into)
+		.expect("HKDF-SHA512 expands to 32 bytes");
+	TripletKey::from_master_seed(&seed).map_err(Into::into)
 }
 
 /// Derive the member pair for `salt` and `passphrase` from one device
@@ -234,7 +234,7 @@ pub fn derive_member_pair(
 	command: &str,
 	salt: &[u8],
 	passphrase: &[u8],
-) -> Result<HybridPair, OtpError> {
+) -> Result<TripletKey, OtpError> {
 	pair_from_response(&respond(command, salt)?, salt, passphrase)
 }
 
@@ -252,7 +252,7 @@ pub fn derive_member_pair_probed(
 	command: &str,
 	salt: &[u8],
 	passphrase: &[u8],
-) -> Result<HybridPair, OtpError> {
+) -> Result<TripletKey, OtpError> {
 	if passphrase.len() < PASSPHRASE_MIN_LEN {
 		return Err(OtpError::PassphraseTooShort);
 	}
@@ -342,7 +342,7 @@ mod test {
 		let second =
 			derive_member_pair_probed(ECHO_COMMAND, &salt, PASSPHRASE).unwrap();
 
-		assert!(first.public_key() == second.public_key());
+		assert_eq!(first.public_key(), second.public_key());
 	}
 
 	#[test]
@@ -393,7 +393,7 @@ mod test {
 			derive_member_pair(ECHO_COMMAND, &fresh_salt(), PASSPHRASE)
 				.unwrap();
 
-		assert!(first.public_key() != second.public_key());
+		assert_ne!(first.public_key(), second.public_key());
 	}
 
 	#[test]

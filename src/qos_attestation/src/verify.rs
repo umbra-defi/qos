@@ -2,7 +2,7 @@
 //! caller-supplied expected boot inputs.
 
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
-use qos_hybrid::HybridPublic;
+use qos_hybrid::PairPublic;
 use qos_nsm::{
 	NsmProvider,
 	nitro::{self, ManifestAttestationInput, attestation_doc_from_der},
@@ -146,7 +146,7 @@ pub trait NsmProviderExt: NsmProvider {
 	fn request_attestation_doc(
 		&self,
 		manifest_hash: &[u8; 32],
-		public_key: &HybridPublic,
+		public_key: &PairPublic,
 	) -> Result<Vec<u8>, Error> {
 		let request = NsmRequest::Attestation {
 			user_data: Some(manifest_hash.to_vec()),

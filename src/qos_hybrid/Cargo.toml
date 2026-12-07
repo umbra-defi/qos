@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Post-quantum hybrid signing and encryption keys for QuorumOS: ML-KEM-1024 + X25519, ML-DSA-87 + SLH-DSA-SHA2-256s + Ed25519, HKDF-SHA512 and AES-256-GCM"
+description = "Post-quantum hybrid signing and encryption keys for QuorumOS on Umbra's hybrid-crypto suite: ML-KEM-1024 + HQC-5 + ECDH P-521 sealing, and ML-DSA-87 + ECDSA P-521 (Pair) or ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521 (Triplet) signatures"
 repository = "https://github.com/umbra-defi/qos"
 readme = "README.md"
-keywords = ["quorumos", "ml-kem", "ml-dsa", "slh-dsa", "ed25519"]
+keywords = ["quorumos", "ml-kem", "hqc", "ml-dsa", "slh-dsa"]
 categories = ["cryptography"]
 
 [lints]
@@ -15,21 +15,17 @@ workspace = true
 
 [dependencies]
 qos_hex = { workspace = true }
+qos_hybrid_crypto = { workspace = true }
 
 aes-gcm = { workspace = true }
 borsh = { workspace = true }
-ed25519-dalek = { workspace = true, features = ["zeroize"] }
-fips203 = { workspace = true, features = ["ml-kem-1024"] }
-fips204 = { workspace = true, features = ["ml-dsa-87"] }
-fips205 = { workspace = true, features = ["default-rng", "slh-dsa-sha2-256s"] }
-hkdf = { workspace = true }
 rand_core = { workspace = true }
 serde = { workspace = true, features = ["alloc"] }
-sha2 = { workspace = true }
-x25519-dalek = { workspace = true, features = ["getrandom", "static_secrets", "zeroize"] }
 zeroize = { workspace = true, features = ["alloc", "derive"] }
 
 [dev-dependencies]
+qos_hybrid_crypto = { workspace = true }
+zeroize = { workspace = true }
 qos_test_primitives = { path = "../qos_test_primitives", package = "umbra_qos_test_primitives" }
 
 [features]

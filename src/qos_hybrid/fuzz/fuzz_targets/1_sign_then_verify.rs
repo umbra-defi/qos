@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qos_hybrid::{HybridPair, MASTER_SEED_LEN};
+use qos_hybrid::{MASTER_SEED_LEN, PairKey};
 
 #[derive(Clone, Debug, arbitrary::Arbitrary)]
 pub struct FuzzSeedMessage {
@@ -11,11 +11,13 @@ pub struct FuzzSeedMessage {
 
 // every key signs every message, and the signature verifies under its key
 fuzz_target!(|input: FuzzSeedMessage| {
-	let pair =
-		HybridPair::from_master_seed(&zeroize::Zeroizing::new(input.seed))
-			.unwrap();
+	let pair = PairKey::from_master_seed(&zeroize::Zeroizing::new(input.seed))
+		.unwrap();
 	let signature = pair.sign(&input.message).unwrap();
 
-	assert_eq!(signature.len(), qos_hybrid::SIGNATURE_LEN);
+	assert_eq!(
+		signature.len(),
+		qos_hybrid::signature_len::<qos_hybrid::Pair>()
+	);
 	assert!(pair.public_key().verify(&input.message, &signature).is_ok());
 });

@@ -335,7 +335,7 @@ mod tests {
 	}
 
 	mod ready_to_pivot {
-		use qos_hybrid::HybridPair;
+		use qos_hybrid::TripletKey;
 		use qos_test_primitives::PathWrapper;
 
 		use super::super::ready_to_pivot;
@@ -385,7 +385,7 @@ mod tests {
 				.enclave(NitroConfig::default());
 			let builder = if minter {
 				builder.app_key_minter(
-					HybridPair::generate().unwrap().public_key().to_bytes(),
+					TripletKey::generate().unwrap().public_key().to_bytes(),
 				)
 			} else {
 				builder
@@ -414,7 +414,7 @@ mod tests {
 			let (handles, _files) = booted("with_quorum", false, false);
 			assert!(!ready_to_pivot(&handles));
 
-			handles.put_quorum_key(&HybridPair::generate().unwrap()).unwrap();
+			handles.put_quorum_key(&TripletKey::generate().unwrap()).unwrap();
 			assert!(ready_to_pivot(&handles));
 		}
 
@@ -429,7 +429,9 @@ mod tests {
 			let (handles, _files) = booted("no_quorum_minter", true, true);
 			assert!(!ready_to_pivot(&handles));
 
-			handles.put_app_key(&HybridPair::generate().unwrap()).unwrap();
+			handles
+				.put_app_key(&qos_hybrid::PairKey::generate().unwrap())
+				.unwrap();
 			assert!(ready_to_pivot(&handles));
 		}
 	}

@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qos_hybrid::{HybridPair, MASTER_SEED_LEN};
+use qos_hybrid::{MASTER_SEED_LEN, TripletKey};
 
 #[derive(Clone, Debug, arbitrary::Arbitrary)]
 pub struct FuzzSeedSignature {
@@ -12,7 +12,7 @@ pub struct FuzzSeedSignature {
 // a signature the fuzzer makes up must never verify, and must never panic
 fuzz_target!(|input: FuzzSeedSignature| {
 	let pair =
-		HybridPair::from_master_seed(&zeroize::Zeroizing::new(input.seed))
+		TripletKey::from_master_seed(&zeroize::Zeroizing::new(input.seed))
 			.unwrap();
 
 	assert!(

@@ -1,23 +1,23 @@
 # `qos_hybrid`
 
-Post-quantum hybrid keys for `QuorumOS`: the quorum key, the ephemeral keys and
-the quorum members' keys.
+Post-quantum hybrid keys for `QuorumOS`: the quorum key, the ephemeral keys,
+the app key and the quorum members' keys, on Umbra's `hybrid-crypto` suite
+(`qos_hybrid_crypto`).
 
-One 32-byte master seed derives, through HKDF-SHA512, an ML-KEM-1024 key, an
-X25519 key, an ML-DSA-87 key, an SLH-DSA-SHA2-256s key, an Ed25519 key and an
-AES-256-GCM secret.
+One 32-byte master seed derives, through KMAC256, a sealing key, a signing key
+and an AES-256-GCM secret.
 
-- **Encryption** encapsulates to both ML-KEM-1024 and X25519, combines both
-  shared secrets with HKDF-SHA512 over the full transcript, and seals the
-  message with AES-256-GCM. A message stays confidential while either
-  ML-KEM-1024 or X25519 holds.
-- **Signing** signs with ML-DSA-87 (FIPS 204), SLH-DSA-SHA2-256s (FIPS 205),
-  both hedged with fresh randomness, and Ed25519, and a signature verifies only
-  if all three parts do. A signature stays unforgeable while any of ML-DSA-87,
-  SLH-DSA-SHA2-256s or Ed25519 holds.
-- **Attestation** binds a key by its 64-byte SHA-512 binding digest
-  ([`HybridPublic::attestation_binding`]), since the 4288-byte public key does
-  not fit in a Nitro attestation document's `public_key` field.
+- **Encryption** seals to ML-KEM-1024, HQC-5 and ECDH P-521 at once, joins the
+  three shared secrets with KMAC256 and seals the message with AES-256-GCM. A
+  message stays confidential while any one of the three holds.
+- **Signing** takes its scheme from the key's role, as a type parameter:
+  [`Pair`] (ML-DSA-87 + ECDSA P-521) for the ephemeral and app keys, which sign
+  on every request, and [`Triplet`] (ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA
+  P-521) for everything an operator, member or quorum key signs. Every member
+  must verify, and a key or signature of one scheme never parses as the other.
+- **Attestation** binds a key by its 64-byte Keccak-512 binding digest
+  ([`HybridPublic::attestation_binding`]), since an 11 KB public key does not
+  fit in a Nitro attestation document's `public_key` field.
 
 Shamir sharding of the master seed is unchanged from upstream `QuorumOS`'s
 P-256 key set: shares are still shares of a 32-byte seed. See

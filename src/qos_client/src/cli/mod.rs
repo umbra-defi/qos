@@ -200,8 +200,8 @@ pub enum Command {
 	/// Pivot the enclave to the specified binary.
 	///
 	/// This command goes through the steps of generating a Quorum Key,
-	/// sharding it (N=1), creating/signing/posting a Manifest, and
-	/// provisioning the quorum key.
+	/// sealing it in an envelope dealt to one holder, creating/signing/posting
+	/// a v2 Manifest, providing the envelope and provisioning the quorum key.
 	DangerousDevBoot,
 	/// Mint a hybrid member key derived from a `YubiKey` OTP challenge-response
 	/// slot: write a fresh salt and the member public key.
@@ -240,7 +240,7 @@ pub enum Command {
 	InjectAppKey,
 	/// Verify a signature from `qos_hybrid` pair.
 	HybridVerify,
-	/// Sign with an ML-DSA-87 + SLH-DSA-SHA2-256s + Ed25519 signature from a
+	/// Sign with a Triplet (ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521) signature from a
 	/// hybrid master seed.
 	HybridSign,
 	/// Encrypt to a `qos_hybrid` public key.

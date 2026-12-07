@@ -1,0 +1,21 @@
+[package]
+name = "umbra_qos_hqc5"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0"
+description = "HQC-5 (NIST level 5) key encapsulation, spec v5.1: a verbatim copy of umbra-defi/nimbus-core libs/rust/hqc5"
+repository = "https://github.com/umbra-defi/qos"
+keywords = ["quorumos", "hqc", "kem", "post-quantum"]
+categories = ["cryptography"]
+
+[features]
+default = ["std"]
+std = []
+force-portable = []
+
+[dependencies]
+
+[lib]
+name = "hqc5"
+path = "src/lib.rs"

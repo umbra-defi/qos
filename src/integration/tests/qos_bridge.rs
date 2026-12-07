@@ -11,18 +11,19 @@ use integration::{
 	PivotSocketStressMsg, QOS_DIST_DIR, wait_for_tcp_sock,
 };
 use qos_core::protocol::{
-	ProtocolPhase, QosHash,
+	ProtocolPhase,
 	services::{
 		boot::{
-			Approval, BridgeConfig, Manifest, ManifestSet, Namespace,
-			PivotConfig, RestartPolicy, ShareSet,
+			Approval, BridgeConfig, ManifestSet, ManifestSetV2, Namespace,
+			RestartPolicy, ShareSet, ShareSetV2, VersionedManifest,
 		},
+		envelope::QuorumKeyEnvelope,
 		genesis::{GenesisMemberOutput, GenesisOutput},
 	},
 };
 use qos_crypto::sha_256;
 use qos_host::EnclaveInfo;
-use qos_hybrid::HybridPair;
+use qos_hybrid::TripletKey;
 use qos_test_primitives::{ChildWrapper, PathWrapper};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
@@ -122,6 +123,8 @@ async fn qos_bridge_works() {
 	assert!(Command::new(integration::QOS_CLIENT_PATH)
 		.args([
 			"generate-manifest",
+			"--use-manifest-version",
+			"2",
 			"--nonce",
 			"2",
 			"--namespace",
@@ -142,8 +145,6 @@ async fn qos_bridge_works() {
 			"./mock/keys/manifest-set",
 			"--share-set-dir",
 			"./mock/keys/share-set",
-			"--patch-set-dir",
-			"./mock/keys/manifest-set",
 			"--quorum-key-path",
 			"./mock/namespaces/quit-coding-to-vape/quorum_key.pub",
 			"--bridge-config",
@@ -156,7 +157,7 @@ async fn qos_bridge_works() {
 		.success());
 
 	// Check the manifest written to file
-	let manifest: Manifest =
+	let manifest: VersionedManifest =
 		serde_json::from_slice(&fs::read(&cli_manifest_path).unwrap()).unwrap();
 
 	let genesis_output = {
@@ -179,28 +180,34 @@ async fn qos_bridge_works() {
 		nonce: 2,
 		quorum_key: genesis_output.quorum_key,
 	};
-	assert_eq!(manifest.namespace, namespace_field);
-	let pivot = PivotConfig {
-		hash: mock_pivot_hash,
-		restart: RestartPolicy::Never,
-		args: vec![pivot_app_sock_path.to_string()],
-		debug_mode: false,
-		bridge_config: vec![BridgeConfig::Server {
-			port: app_host_port,
-			host: "0.0.0.0".into(),
-		}],
-	};
-	assert_eq!(manifest.pivot, pivot);
+	assert_eq!(*manifest.namespace(), namespace_field);
+	assert_eq!(*manifest.pivot_hash(), mock_pivot_hash);
+	assert_eq!(manifest.restart(), RestartPolicy::Never);
+	assert_eq!(manifest.args(), [pivot_app_sock_path.as_str()]);
+	assert!(!manifest.debug_mode());
+	assert_eq!(
+		manifest.bridge_config(),
+		[BridgeConfig::Server { port: app_host_port, host: "0.0.0.0".into() }]
+	);
 	let manifest_set = ManifestSet { threshold: 2, members: members.clone() };
-	assert_eq!(manifest.manifest_set, manifest_set);
-	let share_set = ShareSet { threshold: 2, members };
-	assert_eq!(manifest.share_set, share_set);
+	assert_eq!(
+		manifest.manifest_set().unwrap().normalised(),
+		ManifestSetV2::try_from(&manifest_set).unwrap().normalised()
+	);
+	let envelope = QuorumKeyEnvelope::decode(&genesis_output.envelope).unwrap();
+	let holders = ShareSetV2 {
+		envelope_digest: Some(envelope.digest().to_vec()),
+		..ShareSet { threshold: 2, members }.try_into().unwrap()
+	};
+	assert_eq!(manifest.share_set(), Some(&holders));
 
 	// -- CLIENT make sure each user can run `approve-manifest`
 	for alias in [user1, user2, user3] {
 		let approval_path = boot_dir.join(format!(
 			"{}-{}-{}.approval",
-			alias, namespace, manifest.namespace.nonce,
+			alias,
+			namespace,
+			manifest.namespace().nonce,
 		));
 
 		let secret_path = personal_dir(alias).join(format!("{alias}.secret"));
@@ -224,8 +231,6 @@ async fn qos_bridge_works() {
 				"./mock/keys/manifest-set",
 				"--share-set-dir",
 				"./mock/keys/share-set",
-				"--patch-set-dir",
-				"./mock/keys/manifest-set",
 				"--quorum-key-path",
 				"./mock/namespaces/quit-coding-to-vape/quorum_key.pub",
 				"--alias",
@@ -246,7 +251,7 @@ async fn qos_bridge_works() {
 
 		assert_eq!(
 			&stdout.next().unwrap().unwrap(),
-			"Is this the correct manifest schema version: v1? (y/n)"
+			"Is this the correct manifest schema version: v2? (y/n)"
 		);
 		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
 
@@ -310,13 +315,19 @@ async fn qos_bridge_works() {
 		assert_eq!(&stdout.next().unwrap().unwrap(), "(y/n)");
 		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
 
+		assert_eq!(
+			&stdout.next().unwrap().unwrap(),
+			"Is this the correct DNS configuration: absent? (y/n)"
+		);
+		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
+
 		// Wait for the command to write the approval and exit
 		assert!(child.wait().unwrap().success());
 
 		// Read in the generated approval to check it was created correctly
 		let approval: Approval =
 			serde_json::from_slice(&fs::read(approval_path).unwrap()).unwrap();
-		let personal_pair = HybridPair::from_hex_file(
+		let personal_pair = TripletKey::from_hex_file(
 			personal_dir(alias).join(format!("{alias}.secret")),
 		)
 		.unwrap();
@@ -324,7 +335,7 @@ async fn qos_bridge_works() {
 		assert!(
 			personal_pair
 				.public_key()
-				.verify(&manifest.qos_hash(), &approval.signature)
+				.verify(&manifest.manifest_hash(), &approval.signature)
 				.is_ok(),
 			"the approval must be this member signing the manifest hash"
 		);
@@ -426,6 +437,25 @@ async fn qos_bridge_works() {
 				"--pcr3-preimage-path",
 				"./mock/pcr3-preimage.txt",
 				"--unsafe-skip-attestation",
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+
+	// -- CLIENT hand the enclave the quorum key envelope the manifest names
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"provide-quorum-key-envelope",
+				"--host-port",
+				&host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+				"--quorum-key-envelope-path",
+				"./mock/namespaces/quit-coding-to-vape/quorum_key.envelope",
 			])
 			.spawn()
 			.unwrap()

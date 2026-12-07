@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt};
 
 use qos_crypto::sha_256;
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{PairKey, TripletPublic};
 use qos_nsm::types::NsmResponse;
 
 use crate::protocol::{
@@ -290,7 +290,7 @@ pub struct QuorumMember {
 	/// cryptographically guaranteed and thus should not be trusted without
 	/// verification.
 	pub alias: String,
-	/// `HybridPublic` as bytes
+	/// `TripletPublic` as bytes
 	#[serde(with = "qos_hex::serde")]
 	pub pub_key: Vec<u8>,
 }
@@ -319,11 +319,11 @@ pub(crate) fn ensure_unique_members(
 	let mut aliases = HashSet::new();
 	let mut components = HashSet::new();
 	for member in members {
-		let pub_key = HybridPublic::from_bytes(&member.pub_key)?;
+		let pub_key = TripletPublic::from_bytes(&member.pub_key)?;
 		if !aliases.insert(&member.alias) {
 			return Err(ProtocolError::DuplicateQuorumMember);
 		}
-		// Two members sharing any one component key, an X25519 half for
+		// Two members sharing any one component key, a P-521 point for
 		// instance, are not independent: whoever holds it acts for both.
 		for (index, component) in
 			pub_key.component_public_keys().into_iter().enumerate()
@@ -604,7 +604,7 @@ impl fmt::Debug for Approval {
 impl Approval {
 	/// Verify that the approval is a valid a signature for the given `msg`.
 	pub(crate) fn verify(&self, msg: &[u8]) -> Result<(), ProtocolError> {
-		let pub_key = HybridPublic::from_bytes(&self.member.pub_key)?;
+		let pub_key = TripletPublic::from_bytes(&self.member.pub_key)?;
 
 		if pub_key.verify(msg, &self.signature).is_ok() {
 			Ok(())
@@ -678,7 +678,7 @@ impl ManifestEnvelope {
 		let mut uniq_members = HashSet::new();
 		for approval in &self.manifest_set_approvals {
 			let member_pub_key =
-				HybridPublic::from_bytes(&approval.member.pub_key)?;
+				TripletPublic::from_bytes(&approval.member.pub_key)?;
 
 			// Ensure that this is a valid signature from the member
 			let is_valid_signature = member_pub_key
@@ -738,7 +738,7 @@ impl ManifestEnvelope {
 ///
 /// Returns the setup attestation and the full setup ephemeral public key. The
 /// attestation's `public_key` field and the PCR commitments carry only the
-/// key's [`HybridPublic::attestation_binding`], since the full key does not fit
+/// key's [`TripletPublic::attestation_binding`], since the full key does not fit
 /// in an NSM request, so callers must check the returned key against it.
 pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	state: &mut ProtocolState,
@@ -777,8 +777,8 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	}
 
 	// 2. Generate the setup key and the post-provision live key.
-	let setup_ephemeral_key = HybridPair::generate()?;
-	let live_ephemeral_key = HybridPair::generate()?;
+	let setup_ephemeral_key = PairKey::generate()?;
+	let live_ephemeral_key = PairKey::generate()?;
 	let setup_ephemeral_public_key =
 		setup_ephemeral_key.public_key().to_bytes();
 	let setup_ephemeral_binding =
@@ -835,6 +835,8 @@ pub(in crate::protocol) fn boot_standard(
 mod test {
 	use std::path::Path;
 
+	use qos_hybrid::TripletKey;
+
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -876,11 +878,11 @@ mod test {
 		}
 	}
 
-	fn get_manifest() -> (Manifest, Vec<(HybridPair, QuorumMember)>, Vec<u8>) {
-		let quorum_pair = HybridPair::generate().unwrap();
-		let member1_pair = HybridPair::generate().unwrap();
-		let member2_pair = HybridPair::generate().unwrap();
-		let member3_pair = HybridPair::generate().unwrap();
+	fn get_manifest() -> (Manifest, Vec<(TripletKey, QuorumMember)>, Vec<u8>) {
+		let quorum_pair = TripletKey::generate().unwrap();
+		let member1_pair = TripletKey::generate().unwrap();
+		let member2_pair = TripletKey::generate().unwrap();
+		let member3_pair = TripletKey::generate().unwrap();
 
 		let pivot = b"this is a pivot binary".to_vec();
 
@@ -938,8 +940,8 @@ mod test {
 	}
 
 	fn mixed_public_key(
-		encryption_pair: &HybridPair,
-		signing_pair: &HybridPair,
+		encryption_pair: &TripletKey,
+		signing_pair: &TripletKey,
 	) -> Vec<u8> {
 		encryption_pair
 			.public_key()
@@ -952,8 +954,8 @@ mod test {
 
 	/// `base`'s public key with component `index` taken from `donor`.
 	fn with_component(
-		base: &HybridPair,
-		donor: &HybridPair,
+		base: &TripletKey,
+		donor: &TripletKey,
 		index: usize,
 	) -> Vec<u8> {
 		let mut components = base.public_key().component_public_keys();
@@ -1208,7 +1210,7 @@ mod test {
 			manifest_file.display().to_string(),
 			pivot_file.display().to_string(),
 		);
-		handles.put_quorum_key(&HybridPair::generate().unwrap()).unwrap();
+		handles.put_quorum_key(&TripletKey::generate().unwrap()).unwrap();
 
 		let attestor = RaceCheckingNsm::new(handles.clone());
 		let mut protocol_state =
@@ -1384,7 +1386,7 @@ mod test {
 			// Change a member so that are not recognized as part of the
 			// manifest set.
 			let approval = approvals.get_mut(0).unwrap();
-			let pair = HybridPair::generate().unwrap();
+			let pair = TripletKey::generate().unwrap();
 			approval.member.pub_key = pair.public_key().to_bytes();
 			approval.signature = pair.sign(&manifest.qos_hash()).unwrap();
 
@@ -1459,9 +1461,9 @@ mod test {
 
 	#[test]
 	fn ensure_unique_members_rejects_shared_components() {
-		let pair_a = HybridPair::generate().unwrap();
-		let pair_b = HybridPair::generate().unwrap();
-		let pair_c = HybridPair::generate().unwrap();
+		let pair_a = TripletKey::generate().unwrap();
+		let pair_b = TripletKey::generate().unwrap();
+		let pair_c = TripletKey::generate().unwrap();
 		let member = |alias: &str, pub_key: Vec<u8>| QuorumMember {
 			alias: alias.to_string(),
 			pub_key,
@@ -1494,20 +1496,25 @@ mod test {
 				member("a", mixed_public_key(&pair_a, &pair_b)),
 				member("b", mixed_public_key(&pair_a, &pair_c)),
 			],
-			// Same X25519 half alone
+			// Same HQC-5 part alone
 			vec![
 				member("a", pair_a.public_key().to_bytes()),
 				member("b", with_component(&pair_b, &pair_a, 1)),
 			],
+			// Same sealing P-521 point alone
+			vec![
+				member("a", pair_a.public_key().to_bytes()),
+				member("b", with_component(&pair_b, &pair_a, 2)),
+			],
 			// Same SLH-DSA part alone
 			vec![
 				member("a", pair_a.public_key().to_bytes()),
-				member("b", with_component(&pair_b, &pair_a, 3)),
+				member("b", with_component(&pair_b, &pair_a, 4)),
 			],
-			// Same Ed25519 part alone
+			// Same signing P-521 part alone
 			vec![
 				member("a", pair_a.public_key().to_bytes()),
-				member("b", with_component(&pair_b, &pair_a, 4)),
+				member("b", with_component(&pair_b, &pair_a, 5)),
 			],
 		];
 		for members in duplicate_sets {

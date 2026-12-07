@@ -348,7 +348,7 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod test {
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::TripletKey;
 	use qos_nested_shamir::{Holder, Node, Point};
 
 	use super::*;
@@ -378,8 +378,8 @@ mod test {
 		.unwrap()
 	}
 
-	fn sealed() -> (HybridPair, QuorumKeyEnvelope, BTreeMap<Path, Shard>) {
-		let quorum = HybridPair::generate().unwrap();
+	fn sealed() -> (TripletKey, QuorumKeyEnvelope, BTreeMap<Path, Shard>) {
+		let quorum = TripletKey::generate().unwrap();
 		let seed = quorum.to_master_seed();
 		let (envelope, shards) =
 			seal_quorum_key(seed, &quorum.public_key().to_bytes(), &tree())
@@ -429,7 +429,7 @@ mod test {
 	#[test]
 	fn the_envelope_opens_only_for_its_quorum_key() {
 		let (_, envelope, shards) = sealed();
-		let other = HybridPair::generate().unwrap().public_key().to_bytes();
+		let other = TripletKey::generate().unwrap().public_key().to_bytes();
 		assert!(open_quorum_key(&envelope, &other, &tree(), &shards).is_err());
 	}
 

@@ -6,7 +6,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use qos_hybrid::HybridPair;
+use qos_hybrid::{PairKey, TripletKey};
 
 use crate::protocol::{
 	ProtocolError, services::boot::VersionedManifestEnvelope,
@@ -30,8 +30,8 @@ impl QuorumKeyHandle {
 	/// # Errors
 	///
 	/// Errors if the Quorum Key has not been put.
-	pub fn get_quorum_key(&self) -> Result<HybridPair, ProtocolError> {
-		let pair = HybridPair::from_hex_file(&self.quorum)
+	pub fn get_quorum_key(&self) -> Result<TripletKey, ProtocolError> {
+		let pair = TripletKey::from_hex_file(&self.quorum)
 			.map_err(ProtocolError::FailedToGetQuorumKey)?;
 		Ok(pair)
 	}
@@ -60,8 +60,8 @@ impl AppKeyHandle {
 	/// # Errors
 	///
 	/// Errors if the app key has not been put.
-	pub fn get_app_key(&self) -> Result<HybridPair, ProtocolError> {
-		HybridPair::from_hex_file(&self.app_key)
+	pub fn get_app_key(&self) -> Result<PairKey, ProtocolError> {
+		PairKey::from_hex_file(&self.app_key)
 			.map_err(ProtocolError::FailedToGetAppKey)
 	}
 }
@@ -87,8 +87,8 @@ where
 	/// # Errors
 	///
 	/// Errors if the Ephemeral key pair isn't present or can't be built.
-	pub fn get_ephemeral_key(&self) -> Result<HybridPair, ProtocolError> {
-		let pair = HybridPair::from_hex_file(&self.ephemeral_key_path)
+	pub fn get_ephemeral_key(&self) -> Result<PairKey, ProtocolError> {
+		let pair = PairKey::from_hex_file(&self.ephemeral_key_path)
 			.map_err(ProtocolError::FailedToGetEphemeralKey)?;
 		Ok(pair)
 	}
@@ -136,7 +136,7 @@ impl Handles {
 	/// # Errors
 	///
 	/// Errors if the Ephemeral Key isn't present.
-	pub fn get_ephemeral_key(&self) -> Result<HybridPair, ProtocolError> {
+	pub fn get_ephemeral_key(&self) -> Result<PairKey, ProtocolError> {
 		self.ephemeral.get_ephemeral_key()
 	}
 
@@ -147,7 +147,7 @@ impl Handles {
 	/// Errors if the Ephemeral Key has already been put.
 	pub fn put_ephemeral_key(
 		&self,
-		pair: &HybridPair,
+		pair: &PairKey,
 	) -> Result<(), ProtocolError> {
 		Self::write_as_read_only(
 			&self.ephemeral.ephemeral_key_path,
@@ -164,7 +164,7 @@ impl Handles {
 	/// Errors if the Ephemeral key isn't present already, or if the delete fails, or if the new write fails.
 	pub fn rotate_ephemeral_key(
 		&self,
-		new_pair: &HybridPair,
+		new_pair: &PairKey,
 	) -> Result<(), ProtocolError> {
 		let path = Path::new(&self.ephemeral.ephemeral_key_path);
 		if !path.exists() {
@@ -187,7 +187,7 @@ impl Handles {
 	/// # Errors
 	///
 	/// Errors if the Quorum Key has not been put.
-	pub fn get_quorum_key(&self) -> Result<HybridPair, ProtocolError> {
+	pub fn get_quorum_key(&self) -> Result<TripletKey, ProtocolError> {
 		self.quorum.get_quorum_key()
 	}
 
@@ -198,7 +198,7 @@ impl Handles {
 	/// Errors if the Quorum Key has already been put.
 	pub fn put_quorum_key(
 		&self,
-		pair: &HybridPair,
+		pair: &TripletKey,
 	) -> Result<(), ProtocolError> {
 		Self::write_as_read_only(
 			&self.quorum.quorum,
@@ -224,7 +224,7 @@ impl Handles {
 	/// # Errors
 	///
 	/// Errors if the app key has not been put.
-	pub fn get_app_key(&self) -> Result<HybridPair, ProtocolError> {
+	pub fn get_app_key(&self) -> Result<PairKey, ProtocolError> {
 		self.app_key.get_app_key()
 	}
 
@@ -234,7 +234,7 @@ impl Handles {
 	/// # Errors
 	///
 	/// Errors if the app key has already been put.
-	pub fn put_app_key(&self, pair: &HybridPair) -> Result<(), ProtocolError> {
+	pub fn put_app_key(&self, pair: &PairKey) -> Result<(), ProtocolError> {
 		Self::write_as_read_only(
 			&self.app_key.app_key,
 			&pair.to_master_seed_hex(),
@@ -426,7 +426,7 @@ mod test {
 			pivot_file.display().to_string(),
 		);
 
-		let ephemeral_key = HybridPair::generate().unwrap();
+		let ephemeral_key = PairKey::generate().unwrap();
 		let result = handles.put_ephemeral_key(&ephemeral_key);
 		let error = handles.put_ephemeral_key(&ephemeral_key).unwrap_err();
 
@@ -454,7 +454,7 @@ mod test {
 			pivot_file.display().to_string(),
 		);
 
-		let quorum_key = HybridPair::generate().unwrap();
+		let quorum_key = TripletKey::generate().unwrap();
 		let result = handles.put_quorum_key(&quorum_key);
 		let error = handles.put_quorum_key(&quorum_key).unwrap_err();
 
@@ -518,7 +518,7 @@ mod test {
 			namespace: Namespace {
 				nonce: 420,
 				name: "vape lord".to_string(),
-				quorum_key: HybridPair::generate()
+				quorum_key: TripletKey::generate()
 					.unwrap()
 					.public_key()
 					.to_bytes(),

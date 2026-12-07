@@ -3,14 +3,14 @@
 use std::fmt;
 
 use qos_core::protocol::services::boot::VersionedManifestEnvelope;
-use qos_hybrid::HybridPublic;
+use qos_hybrid::PairPublic;
 
 /// What an attestation document must bind to.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AttestationInputs {
 	/// The expected live ephemeral public key for signing and encryption. The
 	/// document binds it by its attestation binding, not its bytes.
-	pub ephemeral_public_key: HybridPublic,
+	pub ephemeral_public_key: PairPublic,
 	/// The manifest hash, attested in `user_data`.
 	pub manifest_hash: [u8; 32],
 	/// Expected PCR0, from the manifest.
@@ -44,7 +44,7 @@ impl AttestationInputs {
 	/// Supports v0, v1 and v2 manifests.
 	#[must_use]
 	pub fn new(
-		ephemeral_public_key: HybridPublic,
+		ephemeral_public_key: PairPublic,
 		envelope: &VersionedManifestEnvelope,
 	) -> Self {
 		let enclave = envelope.enclave();

@@ -17,7 +17,7 @@ use qos_core::{
 	},
 	reaper::Reaper,
 };
-use qos_hybrid::HybridPair;
+use qos_hybrid::TripletKey;
 use qos_nsm::mock::MockNsm;
 use qos_test_primitives::PathWrapper;
 
@@ -72,11 +72,11 @@ async fn enclave_app_client_socket_stress() {
 		PIVOT_SOCKET_STRESS_PATH.to_string(),
 	);
 
-	let p256_pair = HybridPair::generate().unwrap();
+	let quorum_pair = TripletKey::generate().unwrap();
 	// Enclave app already exists, but we need to add a quorum key and manifest
 	// envelope so the reaper pivots.
 	handles.put_manifest_envelope(&manifest_envelope).unwrap();
-	handles.put_quorum_key(&p256_pair).unwrap();
+	handles.put_quorum_key(&quorum_pair).unwrap();
 
 	let enclave_socket = SocketAddress::new_unix(ENCLAVE_SOCK);
 
