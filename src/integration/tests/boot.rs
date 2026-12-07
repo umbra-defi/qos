@@ -11,12 +11,13 @@ use integration::{
 	QOS_DIST_DIR,
 };
 use qos_core::protocol::{
-	ProtocolPhase, QosHash,
+	ProtocolPhase,
 	services::{
 		boot::{
-			Approval, Manifest, ManifestSet, Namespace, PivotConfig,
-			RestartPolicy, ShareSet,
+			Approval, ManifestSet, ManifestSetV2, Namespace, RestartPolicy,
+			ShareSet, ShareSetV2, VersionedManifest,
 		},
+		envelope::QuorumKeyEnvelope,
 		genesis::{GenesisMemberOutput, GenesisOutput},
 	},
 };
@@ -74,6 +75,8 @@ async fn standard_boot_e2e() {
 		Command::new(integration::QOS_CLIENT_PATH)
 			.args([
 				"generate-manifest",
+				"--use-manifest-version",
+				"2",
 				"--nonce",
 				"2",
 				"--namespace",
@@ -94,8 +97,6 @@ async fn standard_boot_e2e() {
 				"./mock/keys/manifest-set",
 				"--share-set-dir",
 				"./mock/keys/share-set",
-				"--patch-set-dir",
-				"./mock/keys/manifest-set",
 				"--quorum-key-path",
 				"./mock/namespaces/quit-coding-to-vape/quorum_key.pub"
 			])
@@ -107,7 +108,7 @@ async fn standard_boot_e2e() {
 	);
 
 	// Check the manifest written to file
-	let manifest: Manifest =
+	let manifest: VersionedManifest =
 		serde_json::from_slice(&fs::read(&cli_manifest_path).unwrap()).unwrap();
 
 	let genesis_output = {
@@ -130,24 +131,29 @@ async fn standard_boot_e2e() {
 		nonce: 2,
 		quorum_key: genesis_output.quorum_key,
 	};
-	assert_eq!(manifest.namespace, namespace_field);
-	let pivot = PivotConfig {
-		hash: mock_pivot_hash,
-		restart: RestartPolicy::Never,
-		args: vec!["--msg".to_string(), msg.to_string()],
-		..Default::default()
-	};
-	assert_eq!(manifest.pivot, pivot);
+	assert_eq!(*manifest.namespace(), namespace_field);
+	assert_eq!(*manifest.pivot_hash(), mock_pivot_hash);
+	assert_eq!(manifest.restart(), RestartPolicy::Never);
+	assert_eq!(manifest.args(), ["--msg".to_string(), msg.to_string()]);
 	let manifest_set = ManifestSet { threshold: 2, members: members.clone() };
-	assert_eq!(manifest.manifest_set, manifest_set);
-	let share_set = ShareSet { threshold: 2, members };
-	assert_eq!(manifest.share_set, share_set);
+	assert_eq!(
+		manifest.manifest_set().unwrap().normalised(),
+		ManifestSetV2::try_from(&manifest_set).unwrap().normalised()
+	);
+	let envelope = QuorumKeyEnvelope::decode(&genesis_output.envelope).unwrap();
+	let holders = ShareSetV2 {
+		envelope_digest: Some(envelope.digest().to_vec()),
+		..ShareSet { threshold: 2, members }.try_into().unwrap()
+	};
+	assert_eq!(manifest.share_set(), Some(&holders));
 
 	// -- CLIENT make sure each user can run `approve-manifest`
 	for alias in [user1, user2, user3] {
 		let approval_path = boot_dir.join(format!(
 			"{}-{}-{}.approval",
-			alias, namespace, manifest.namespace.nonce,
+			alias,
+			namespace,
+			manifest.namespace().nonce,
 		));
 
 		let secret_path = personal_dir(alias).join(format!("{alias}.secret"));
@@ -171,8 +177,6 @@ async fn standard_boot_e2e() {
 				"./mock/keys/manifest-set",
 				"--share-set-dir",
 				"./mock/keys/share-set",
-				"--patch-set-dir",
-				"./mock/keys/manifest-set",
 				"--quorum-key-path",
 				"./mock/namespaces/quit-coding-to-vape/quorum_key.pub",
 				"--alias",
@@ -193,7 +197,7 @@ async fn standard_boot_e2e() {
 
 		assert_eq!(
 			&stdout.next().unwrap().unwrap(),
-			"Is this the correct manifest schema version: v1? (y/n)"
+			"Is this the correct manifest schema version: v2? (y/n)"
 		);
 		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
 
@@ -250,6 +254,12 @@ async fn standard_boot_e2e() {
 		assert_eq!(&stdout.next().unwrap().unwrap(), "(y/n)");
 		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
 
+		assert_eq!(
+			&stdout.next().unwrap().unwrap(),
+			"Is this the correct DNS configuration: absent? (y/n)"
+		);
+		stdin.write_all("y\n".as_bytes()).expect("Failed to write to stdin");
+
 		// Wait for the command to write the approval and exit
 		assert!(child.wait().unwrap().success());
 
@@ -264,7 +274,7 @@ async fn standard_boot_e2e() {
 		assert!(
 			personal_pair
 				.public_key()
-				.verify(&manifest.qos_hash(), &approval.signature)
+				.verify(&manifest.manifest_hash(), &approval.signature)
 				.is_ok(),
 			"the approval must be this member signing the manifest hash"
 		);
@@ -350,6 +360,25 @@ async fn standard_boot_e2e() {
 				"--pcr3-preimage-path",
 				"./mock/pcr3-preimage.txt",
 				"--unsafe-skip-attestation",
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+
+	// -- CLIENT hand the enclave the quorum key envelope the manifest names
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"provide-quorum-key-envelope",
+				"--host-port",
+				&host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+				"--quorum-key-envelope-path",
+				"./mock/namespaces/quit-coding-to-vape/quorum_key.envelope",
 			])
 			.spawn()
 			.unwrap()

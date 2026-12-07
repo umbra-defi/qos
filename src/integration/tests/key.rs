@@ -24,6 +24,8 @@ const OLD_EPH_PATH: &str = "/tmp/key-fwd-e2e/old_eph.secret";
 const NEW_EPH_PATH: &str = "/tmp/key-fwd-e2e/new_eph.secret";
 const QUORUM_KEY_PUB_PATH: &str =
 	"./mock/namespaces/quit-coding-to-vape/quorum_key.pub";
+const QUORUM_KEY_ENVELOPE_PATH: &str =
+	"./mock/namespaces/quit-coding-to-vape/quorum_key.envelope";
 const MINTER_SECRET_PATH: &str = "/tmp/key-fwd-e2e/app_key_minter.secret";
 const MINTER_PUB_PATH: &str = "/tmp/key-fwd-e2e/app_key_minter.pub";
 const MINT_ORDER_PATH: &str = "/tmp/key-fwd-e2e/app_key_mint_order";
@@ -386,6 +388,24 @@ fn boot_old_enclave(
 				"--pcr3-preimage-path",
 				PCR3_PRE_IMAGE_PATH,
 				"--unsafe-skip-attestation",
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"provide-quorum-key-envelope",
+				"--host-port",
+				&old_host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+				"--quorum-key-envelope-path",
+				QUORUM_KEY_ENVELOPE_PATH,
 			])
 			.spawn()
 			.unwrap()

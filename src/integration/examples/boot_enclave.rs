@@ -325,6 +325,25 @@ async fn main() {
 			.success()
 	);
 
+	// -- CLIENT hand the enclave the quorum key envelope the manifest names
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"provide-quorum-key-envelope",
+				"--host-port",
+				&host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+				"--quorum-key-envelope-path",
+				"./mock/namespaces/quit-coding-to-vape/quorum_key.envelope",
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+
 	for user in [&user1, &user2] {
 		// Get attestation doc and manifest
 		assert!(
