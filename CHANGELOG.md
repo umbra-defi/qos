@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0](https://github.com/umbra-defi/qos/compare/v0.21.0...v0.22.0) - 2026-12-07
+
+### Breaking
+- Every QOS key is built on Umbra's hybrid-crypto suite, copied in as `umbra_qos_hybrid_crypto`
+  and `umbra_qos_hqc5`. Sealing is ML-KEM-1024 + HQC-5 + ECDH P-521 joined by KMAC256 under
+  AES-256-GCM (16138 bytes of overhead). Signing uses one of two schemes fixed by the key's role:
+  Pair, ML-DSA-87 + ECDSA P-521 (4759-byte signatures), for the ephemeral and app keys; Triplet,
+  ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521 (34551 bytes), for the quorum, member, DR and app
+  key minter keys. Both sign deterministically.
+- `HybridPair` and `HybridPublic` take the scheme as a type parameter (`PairKey`, `TripletKey`,
+  `PairPublic`, `TripletPublic`); a public key is 11663 (Pair) or 11727 (Triplet) bytes and
+  decodes only as its own scheme. `signature_len::<S>()` and `public_key_len::<S>()` replace
+  `SIGNATURE_LEN` and `PUBLIC_KEY_LEN`; the `encrypt` and `sign` modules are gone.
+- Keys derive from the same 32-byte master seed by KMAC256 under `qos_hybrid/v2/...`, so seed
+  files and Shamir shares keep their shape, but every public key, attestation binding (now a
+  framed Keccak-512), member digest and manifest hash changes: a 0.22 client cannot verify a 0.21
+  genesis or approval, and every colour re-genesises.
+
 ## [0.21.0](https://github.com/umbra-defi/qos/compare/v0.20.0...v0.21.0) - 2026-11-27
 
 ### Breaking

@@ -2021,7 +2021,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "umbra_qos_core"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "aes-gcm",
  "aws-nitro-enclaves-nsm-api",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_crypto"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "rand 0.9.4",
  "sha2 0.10.9",
@@ -2062,18 +2062,18 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_hex"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "umbra_qos_hqc5"
-version = "0.21.0"
+version = "0.22.0"
 
 [[package]]
 name = "umbra_qos_hybrid"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "aes-gcm",
  "borsh",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_hybrid_crypto"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "aes-gcm",
  "ecdsa",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_json"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_nested_shamir"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "rand_core 0.6.4",
  "sha3 0.10.9",
@@ -2124,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "umbra_qos_nsm"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "aws-nitro-enclaves-cose",
  "aws-nitro-enclaves-nsm-api",

@@ -15,7 +15,7 @@ ecdsa = { version = "0.16", default-features = false, features = ["arithmetic", 
 ed25519-dalek = { version = "2", features = ["zeroize"] }
 fips203 = "0.4"
 fips204 = "0.4"
-hqc5 = { path = "../qos_hqc5", package = "umbra_qos_hqc5", version = "0.21.0" }
+hqc5 = { path = "../qos_hqc5", package = "umbra_qos_hqc5", version = "0.22.0" }
 p521 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh", "std"] }
 sha2 = "0.10"
 sha3 = "0.10"
