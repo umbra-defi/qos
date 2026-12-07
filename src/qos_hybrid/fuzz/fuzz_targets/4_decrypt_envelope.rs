@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qos_hybrid::{HybridPair, MASTER_SEED_LEN};
+use qos_hybrid::{MASTER_SEED_LEN, PairKey};
 
 #[derive(Clone, Debug, arbitrary::Arbitrary)]
 pub struct FuzzSeedData {
@@ -12,9 +12,8 @@ pub struct FuzzSeedData {
 // the enclave decrypts host-supplied envelopes (shares, forwarded keys): a
 // made-up envelope must be refused, never decrypted and never a panic
 fuzz_target!(|input: FuzzSeedData| {
-	let pair =
-		HybridPair::from_master_seed(&zeroize::Zeroizing::new(input.seed))
-			.unwrap();
+	let pair = PairKey::from_master_seed(&zeroize::Zeroizing::new(input.seed))
+		.unwrap();
 
 	assert!(pair.decrypt(&input.data).is_err());
 });

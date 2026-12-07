@@ -23,7 +23,7 @@ use qos_core::protocol::{
 };
 use qos_crypto::sha_256;
 use qos_host::EnclaveInfo;
-use qos_hybrid::HybridPair;
+use qos_hybrid::TripletKey;
 use qos_test_primitives::PathWrapper;
 
 #[tokio::main]
@@ -263,7 +263,7 @@ async fn main() {
 		// Read in the generated approval to check it was created correctly
 		let approval: Approval =
 			serde_json::from_slice(&fs::read(approval_path).unwrap()).unwrap();
-		let personal_pair = HybridPair::from_hex_file(
+		let personal_pair = TripletKey::from_hex_file(
 			personal_dir(alias).join(format!("{alias}.secret")),
 		)
 		.unwrap();

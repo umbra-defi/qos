@@ -145,9 +145,6 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-[profile.dev.package.fips205]
-opt-level = 3
-
 # The hybrid-crypto suite (SLH-DSA-SHAKE-256s, HQC-5, P-521, Keccak) takes minutes unoptimized;
 # keep tests fast.
 [profile.dev.package.slh-dsa]

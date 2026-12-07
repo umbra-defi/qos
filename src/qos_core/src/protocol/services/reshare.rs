@@ -151,7 +151,7 @@ mod test {
 	use std::collections::BTreeMap;
 
 	use qos_crypto::sha_256;
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::TripletKey;
 	use qos_nsm::mock::MockNsm;
 	use qos_test_primitives::PathWrapper;
 
@@ -173,15 +173,15 @@ mod test {
 
 	struct World {
 		state: ProtocolState,
-		quorum: HybridPair,
+		quorum: TripletKey,
 		/// u0, u1, u2 (Umbra, 2 of 3), e0, e1 (external, 1 of 2), then ext3 (new).
-		people: Vec<(QuorumMember, HybridPair)>,
+		people: Vec<(QuorumMember, TripletKey)>,
 		manifest_hash: Vec<u8>,
 		_files: [PathWrapper<String>; 4],
 	}
 
-	fn person(alias: &str) -> (QuorumMember, HybridPair) {
-		let pair = HybridPair::generate().unwrap();
+	fn person(alias: &str) -> (QuorumMember, TripletKey) {
+		let pair = TripletKey::generate().unwrap();
 		(
 			QuorumMember {
 				alias: alias.to_string(),
@@ -192,7 +192,7 @@ mod test {
 	}
 
 	fn tree_of(
-		people: &[(QuorumMember, HybridPair)],
+		people: &[(QuorumMember, TripletKey)],
 		umbra: &[usize],
 		external: &[usize],
 	) -> GenesisSet {
@@ -224,7 +224,7 @@ mod test {
 			files[3].display().to_string(),
 			"pivot".to_string(),
 		);
-		let quorum = HybridPair::generate().unwrap();
+		let quorum = TripletKey::generate().unwrap();
 		handles.put_quorum_key(&quorum).unwrap();
 		let people: Vec<_> = ["u0", "u1", "u2", "e0", "e1", "ext3"]
 			.iter()

@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use qos_hybrid::{ENCRYPT_PUBLIC_LEN, HybridPublic};
+use qos_hybrid::{ENCRYPT_PUBLIC_LEN, TripletPublic};
 use qos_nested_shamir::{DIGEST_BYTES, Holder, Node, Path, Point, Tree};
 use sha3::{Digest, Sha3_384};
 
@@ -28,11 +28,11 @@ use crate::protocol::{
 	},
 };
 
-/// The domain a holder's receiving key (ML-KEM-1024 + X25519) is digested under.
+/// The domain a holder's receiving key (ML-KEM-1024 + HQC-5 + P-521) is digested under.
 pub const HOLDER_RECEIVING_KEY_DOMAIN: &[u8] =
 	b"qos/share-holder/receiving-key/v1";
 
-/// The domain a holder's signing key (ML-DSA-87 + SLH-DSA-SHA2-256s + Ed25519) is digested
+/// The domain a holder's signing key (ML-DSA-87 + SLH-DSA-SHAKE-256s + P-521) is digested
 /// under.
 pub const HOLDER_SIGNING_KEY_DOMAIN: &[u8] = b"qos/share-holder/signing-key/v1";
 
@@ -127,9 +127,9 @@ pub struct ShareHolderGroup {
 	pub groups: Vec<ShareHolderGroup>,
 }
 
-/// The receiving and signing key digests of a hybrid public key: each half, ML-KEM-1024 + X25519
-/// then ML-DSA-87 + SLH-DSA-SHA2-256s + Ed25519, as SHA3-384 over its domain and the half, each preceded by its length
-/// as an 8-byte big-endian integer.
+/// The receiving and signing key digests of a Triplet public key: each half, ML-KEM-1024 +
+/// HQC-5 + P-521 then ML-DSA-87 + SLH-DSA-SHAKE-256s + P-521, as SHA3-384 over its domain and
+/// the half, each preceded by its length as an 8-byte big-endian integer.
 ///
 /// # Errors
 ///
@@ -137,7 +137,7 @@ pub struct ShareHolderGroup {
 pub fn member_digests(
 	public_key: &[u8],
 ) -> Result<([u8; DIGEST_BYTES], [u8; DIGEST_BYTES]), ProtocolError> {
-	let bytes = HybridPublic::from_bytes(public_key)?.to_bytes();
+	let bytes = TripletPublic::from_bytes(public_key)?.to_bytes();
 	let (receiving, signing) = bytes.split_at(ENCRYPT_PUBLIC_LEN);
 	Ok((
 		framed_digest(HOLDER_RECEIVING_KEY_DOMAIN, receiving),
@@ -550,7 +550,7 @@ fn normalised_groups(groups: &[ShareHolderGroup]) -> Vec<ShareHolderGroup> {
 
 #[cfg(test)]
 mod test {
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::TripletKey;
 
 	use super::*;
 	use crate::protocol::services::{
@@ -560,7 +560,7 @@ mod test {
 	fn member(alias: &str) -> QuorumMember {
 		QuorumMember {
 			alias: alias.to_string(),
-			pub_key: HybridPair::generate().unwrap().public_key().to_bytes(),
+			pub_key: TripletKey::generate().unwrap().public_key().to_bytes(),
 		}
 	}
 
@@ -719,7 +719,7 @@ mod test {
 
 	#[test]
 	fn the_two_digests_cover_different_halves() {
-		let key = HybridPair::generate().unwrap().public_key().to_bytes();
+		let key = TripletKey::generate().unwrap().public_key().to_bytes();
 		let (receiving, signing) = member_digests(&key).unwrap();
 		assert_ne!(receiving, signing);
 		assert!(member_digests(&key[1..]).is_err());

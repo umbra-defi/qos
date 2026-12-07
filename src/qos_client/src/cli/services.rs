@@ -31,7 +31,7 @@ use qos_core::protocol::{
 	},
 };
 use qos_crypto::{sha_256, sha_384, sha_512};
-use qos_hybrid::{HybridError, HybridPair, HybridPublic};
+use qos_hybrid::{HybridError, PairKey, PairPublic, TripletKey, TripletPublic};
 use qos_nsm::{
 	nitro::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
@@ -300,9 +300,9 @@ fn read_passphrase(
 /// challenge-response slot (see [`crate::otp`]).
 pub enum PairOrYubi {
 	/// Hybrid pair derived from a `YubiKey` OTP slot and a salt file.
-	Yubi(HybridPair),
+	Yubi(TripletKey),
 	/// Hybrid pair from a master seed file.
-	Pair(HybridPair),
+	Pair(TripletKey),
 }
 
 impl PairOrYubi {
@@ -339,7 +339,7 @@ impl PairOrYubi {
 				)?)
 			}
 			(false, Some(path)) => {
-				let pair = HybridPair::from_hex_file(path)?;
+				let pair = TripletKey::from_hex_file(path)?;
 				PairOrYubi::Pair(pair)
 			}
 			(false, None) => return Err(Error::NeedYubiKeyOrSecretPath),
@@ -349,7 +349,7 @@ impl PairOrYubi {
 		Ok(result)
 	}
 
-	fn pair(&self) -> &HybridPair {
+	fn pair(&self) -> &TripletKey {
 		match self {
 			Self::Yubi(pair) | Self::Pair(pair) => pair,
 		}
@@ -394,7 +394,7 @@ pub fn generate_file_key<P: AsRef<Path>>(
 	pub_key_path: P,
 ) {
 	let share_key_pair =
-		HybridPair::generate().expect("unable to generate hybrid keypair");
+		TripletKey::generate().expect("unable to generate hybrid keypair");
 
 	// Write the personal key secret
 	write_key_file_with_msg(
@@ -492,8 +492,8 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 ) -> Result<(), Error> {
 	let genesis_set = get_genesis_set(&share_set_dir);
 	let dr_key = if let Some(p) = dr_key_path {
-		let public =
-			HybridPublic::from_hex_file(p).map_err(Error::FailedToReadDrKey)?;
+		let public = TripletPublic::from_hex_file(p)
+			.map_err(Error::FailedToReadDrKey)?;
 		Some(public.to_bytes())
 	} else {
 		None
@@ -517,7 +517,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		return Err(Error::GenesisOutputDoesNotMatchRequest);
 	}
 	let quorum_key =
-		HybridPublic::from_bytes(&genesis_output.quorum_key).unwrap();
+		TripletPublic::from_bytes(&genesis_output.quorum_key).unwrap();
 	let attestation_doc =
 		extract_attestation_doc(&cose_sign1, unsafe_skip_attestation, None);
 
@@ -629,7 +629,7 @@ pub(crate) fn verify_genesis<P: AsRef<Path>>(
 		}),
 	);
 	let pair =
-		HybridPair::from_hex_file(master_seed_path).unwrap_or_else(|e| {
+		TripletKey::from_hex_file(master_seed_path).unwrap_or_else(|e| {
 			panic!(
 				"verify_genesis: Could not parse master seed from {}: {e:?}",
 				master_seed_path.display()
@@ -840,7 +840,7 @@ fn quorum_key_and_share_set<P: AsRef<Path>>(
 		(true, None, None) => Ok((Vec::new(), ShareSetV2::default())),
 		(true, _, _) => Err(Error::NoQuorumKeyTakesNoQuorumKeyOrShareSet),
 		(false, Some(quorum_key_path), Some(share_set_dir)) => {
-			let quorum_key = HybridPublic::from_hex_file(&quorum_key_path)
+			let quorum_key = TripletPublic::from_hex_file(&quorum_key_path)
 				.map_err(Error::FailedToReadQuorumPublicKey)?;
 			let envelope = read_quorum_key_envelope(quorum_key_path.as_ref())?;
 			let mut holders = get_genesis_set(share_set_dir).holder_set()?;
@@ -864,7 +864,7 @@ fn quorum_key_and_flat_share_set<P: AsRef<Path>>(
 	else {
 		return Err(Error::MissingQuorumKeyOrShareSet);
 	};
-	let quorum_key = HybridPublic::from_hex_file(&quorum_key_path)
+	let quorum_key = TripletPublic::from_hex_file(&quorum_key_path)
 		.map_err(Error::FailedToReadQuorumPublicKey)?;
 	let set = get_genesis_set(share_set_dir);
 	if !set.groups.is_empty() {
@@ -1005,7 +1005,7 @@ pub(crate) fn generate_manifest_v2<P: AsRef<Path>>(
 	};
 	let manifest = match app_key_minter_path {
 		Some(path) => manifest.app_key_minter(
-			HybridPublic::from_hex_file(path.as_ref())?.to_bytes(),
+			TripletPublic::from_hex_file(path.as_ref())?.to_bytes(),
 		),
 		None => manifest,
 	};
@@ -1080,7 +1080,9 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 	// An approver vouches for the app key minter as for every other key: the
 	// manifest must name exactly the one they hold, or none when they hold none.
 	let expected_minter = app_key_minter_path
-		.map(|path| HybridPublic::from_hex_file(path).map(|key| key.to_bytes()))
+		.map(|path| {
+			TripletPublic::from_hex_file(path).map(|key| key.to_bytes())
+		})
 		.transpose()?;
 	let expected_minter =
 		expected_minter.map(|key| KeyDigests::of(&key)).transpose()?;
@@ -1450,8 +1452,8 @@ fn read_ephemeral_public_key<P: AsRef<Path>>(
 fn attested_ephemeral_key(
 	attestation_doc: &AttestationDoc,
 	ephemeral_public_key: &[u8],
-) -> Result<HybridPublic, Error> {
-	let ephemeral_key = HybridPublic::from_bytes(ephemeral_public_key)?;
+) -> Result<PairPublic, Error> {
+	let ephemeral_key = PairPublic::from_bytes(ephemeral_public_key)?;
 	match attestation_doc.public_key.as_ref() {
 		Some(binding)
 			if binding.as_slice()
@@ -1646,7 +1648,7 @@ pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 	let minter = manifest_envelope
 		.app_key_minter()
 		.ok_or(Error::ManifestNamesNoAppKeyMinter)?;
-	let minter_pair = HybridPair::from_hex_file(master_seed_path)?;
+	let minter_pair = TripletKey::from_hex_file(master_seed_path)?;
 	let minter_public_key = minter_pair.public_key().to_bytes();
 	if !minter.names(&minter_public_key) {
 		return Err(Error::NotTheAppKeyMinter);
@@ -1980,10 +1982,10 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 	}
 
 	// Pull out the ephemeral key or use the override
-	let eph_pub: HybridPublic = if let Some(ref eph_path) =
+	let eph_pub: PairPublic = if let Some(ref eph_path) =
 		unsafe_eph_path_override
 	{
-		HybridPair::from_hex_file(eph_path)
+		PairKey::from_hex_file(eph_path)
 			.unwrap_or_else(|e| panic!("proxy_re_encrypt_share: Could not read ephemeral key from {eph_path:?}: {e:?}"))
 			.public_key()
 	} else {
@@ -2417,7 +2419,7 @@ pub(crate) fn after_reshare<P: AsRef<Path>>(
 		)?;
 	}
 
-	let quorum_key = HybridPublic::from_hex_file(&quorum_key_path)
+	let quorum_key = TripletPublic::from_hex_file(&quorum_key_path)
 		.map_err(Error::FailedToReadQuorumPublicKey)?;
 	if output.quorum_key != quorum_key.to_bytes() {
 		return Err(Error::ReshareOutputNotForQuorumKey);
@@ -2496,7 +2498,7 @@ pub(crate) fn hybrid_verify<P: AsRef<Path>>(
 	pub_path: P,
 ) -> Result<(), Error> {
 	let payload = fs::read(payload_path)?;
-	let public = HybridPublic::from_hex_file(pub_path)?;
+	let public = TripletPublic::from_hex_file(pub_path)?;
 	let signature_bytes = {
 		let signature_hex = fs::read_to_string(signature_path)?;
 
@@ -2519,7 +2521,7 @@ pub(crate) fn hybrid_sign<P: AsRef<Path>>(
 	master_seed_path: P,
 ) -> Result<(), Error> {
 	let payload = fs::read(payload_path)?;
-	let pair = HybridPair::from_hex_file(master_seed_path)?;
+	let pair = TripletKey::from_hex_file(master_seed_path)?;
 
 	let signature = {
 		let signature = pair.sign(&payload)?;
@@ -2539,7 +2541,7 @@ pub(crate) fn hybrid_asymmetric_encrypt<P: AsRef<Path>>(
 	ciphertext_path: P,
 	pub_path: P,
 ) -> Result<(), Error> {
-	let public = HybridPublic::from_hex_file(pub_path)?;
+	let public = TripletPublic::from_hex_file(pub_path)?;
 	let plaintext = std::fs::read(plaintext_path.as_ref())?;
 
 	let ciphertext = public.encrypt(&plaintext)?;
@@ -2555,7 +2557,7 @@ pub(crate) fn hybrid_asymmetric_decrypt<P: AsRef<Path>>(
 	master_seed_path: P,
 	output_hex: bool,
 ) -> Result<(), Error> {
-	let pair = HybridPair::from_hex_file(master_seed_path)?;
+	let pair = TripletKey::from_hex_file(master_seed_path)?;
 	let ciphertext = std::fs::read(ciphertext_path.as_ref())?;
 
 	let plaintext = pair.decrypt(&ciphertext)?;
@@ -2668,7 +2670,7 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	unsafe_eph_path_override: Option<&str>,
 ) {
 	// Generate a quorum key
-	let quorum_pair = HybridPair::generate().expect("Failed hybrid key gen");
+	let quorum_pair = TripletKey::generate().expect("Failed hybrid key gen");
 	let quorum_public_der = quorum_pair.public_key().to_bytes();
 	let member = QuorumMember {
 		alias: DANGEROUS_DEV_BOOT_MEMBER.to_string(),
@@ -2755,9 +2757,8 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	let attestation_doc = extract_attestation_doc(&document, true, None);
 
 	// Pull out the ephemeral key or use the override
-	let eph_pub: HybridPublic = if let Some(eph_path) = unsafe_eph_path_override
-	{
-		HybridPair::from_hex_file(eph_path)
+	let eph_pub: PairPublic = if let Some(eph_path) = unsafe_eph_path_override {
+		PairKey::from_hex_file(eph_path)
 			.unwrap_or_else(|e| {
 				panic!(
 					"dangerous_dev_boot: Could not read ephemeral key from {eph_path:?}: {e:?}"
@@ -2974,7 +2975,7 @@ fn read_share_tree<P: AsRef<Path>>(
 		let alias = segments.pop().unwrap_or_else(|| {
 			panic!("{} names no member alias", path.display())
 		});
-		let public = HybridPublic::from_hex_file(path).unwrap_or_else(|e| {
+		let public = TripletPublic::from_hex_file(path).unwrap_or_else(|e| {
 			panic!(
 				"get_share_set: Could not read public key from {}: {e:?}",
 				path.display()
@@ -3005,7 +3006,7 @@ fn read_flat_members(paths: &[PathBuf]) -> Vec<QuorumMember> {
 				return None;
 			}
 			let public =
-				HybridPublic::from_hex_file(path).unwrap_or_else(|e| {
+				TripletPublic::from_hex_file(path).unwrap_or_else(|e| {
 					panic!(
 						"get_share_set: Could not read public key from {}: {e:?}",
 						path.display()
@@ -3070,7 +3071,7 @@ fn get_manifest_set<P: AsRef<Path>>(dir: P) -> ManifestSet {
 			}
 
 			let public =
-				HybridPublic::from_hex_file(path).unwrap_or_else(|e| {
+				TripletPublic::from_hex_file(path).unwrap_or_else(|e| {
 					panic!(
 						"get_manifest_set: Could not read public key from {}: {e:?}",
 						path.display()
@@ -3099,7 +3100,7 @@ fn get_patch_set<P: AsRef<Path>>(dir: P) -> PatchSet {
 			}
 
 			let public =
-				HybridPublic::from_hex_file(path).unwrap_or_else(|e| {
+				TripletPublic::from_hex_file(path).unwrap_or_else(|e| {
 					panic!(
 						"get_patch_set: Could not read public key from {}: {e:?}",
 						path.display()
@@ -3164,7 +3165,7 @@ fn find_approvals<P: AsRef<Path>>(
 				approval.member.alias
 			);
 
-			let pub_key = HybridPublic::from_bytes(&approval.member.pub_key)
+			let pub_key = TripletPublic::from_bytes(&approval.member.pub_key)
 				.expect("Failed to interpret pub key");
 			assert!(
 				pub_key.verify(&manifest_hash, &approval.signature).is_ok(),
@@ -3488,7 +3489,7 @@ mod tests {
 			ShareSetV2, VersionedManifest, VersionedManifestEnvelope,
 		},
 	};
-	use qos_hybrid::{HybridPair, HybridPublic};
+	use qos_hybrid::{TripletKey, TripletPublic};
 	use qos_nsm::nitro::{AWS_ROOT_CERT_PEM, cert_from_pem};
 	use qos_test_primitives::PathWrapper;
 
@@ -3503,16 +3504,16 @@ mod tests {
 		manifest: VersionedManifest,
 		manifest_set: ManifestSet,
 		share_set: ShareSet,
-		pairs: Vec<HybridPair>,
+		pairs: Vec<TripletKey>,
 		nitro_config: NitroConfig,
 		pivot_hash: Vec<u8>,
-		quorum_key: HybridPublic,
+		quorum_key: TripletPublic,
 		manifest_envelope: VersionedManifestEnvelope,
 		patch_set: PatchSet,
 	}
 	fn setup() -> Setup {
 		let pairs: Vec<_> =
-			(0..3).map(|_| HybridPair::generate().unwrap()).collect();
+			(0..3).map(|_| TripletKey::generate().unwrap()).collect();
 
 		let members: Vec<_> = pairs
 			.iter()
@@ -3541,8 +3542,8 @@ mod tests {
 			aws_root_certificate: cert_from_pem(AWS_ROOT_CERT_PEM).unwrap(),
 		};
 		let pivot_hash = vec![5; 32];
-		let quorum_key: HybridPublic =
-			HybridPair::generate().unwrap().public_key();
+		let quorum_key: TripletPublic =
+			TripletKey::generate().unwrap().public_key();
 
 		let manifest_v1 = Manifest {
 			namespace: Namespace {
@@ -4060,8 +4061,8 @@ mod tests {
 				..
 			} = setup();
 
-			let quorum_key: HybridPublic =
-				HybridPair::generate().unwrap().public_key();
+			let quorum_key: TripletPublic =
+				TripletKey::generate().unwrap().public_key();
 
 			assert!(!approve_manifest_programmatic_verifications(
 				&manifest,
@@ -4435,7 +4436,7 @@ mod tests {
 
 			manifest_set.members.push(QuorumMember {
 				alias: "got what plants need".to_string(),
-				pub_key: HybridPair::generate()
+				pub_key: TripletKey::generate()
 					.unwrap()
 					.public_key()
 					.to_bytes(),
@@ -4891,7 +4892,7 @@ mod tests {
 			boot::{QuorumMember, ShareGroup},
 			genesis::GenesisSet,
 		};
-		use qos_hybrid::{HybridPair, HybridPublic};
+		use qos_hybrid::{TripletKey, TripletPublic};
 
 		use super::super::get_genesis_set;
 
@@ -4912,13 +4913,13 @@ mod tests {
 
 			/// Write `<file_name>.pub` and return the member it should read as.
 			fn member(&self, file_name: &str, alias: &str) -> QuorumMember {
-				let public = HybridPair::generate().unwrap().public_key();
+				let public = TripletKey::generate().unwrap().public_key();
 				public
 					.to_hex_file(self.0.join(format!("{file_name}.pub")))
 					.unwrap();
 				QuorumMember {
 					alias: alias.to_string(),
-					pub_key: HybridPublic::from_hex_file(
+					pub_key: TripletPublic::from_hex_file(
 						self.0.join(format!("{file_name}.pub")),
 					)
 					.unwrap()
@@ -5084,12 +5085,12 @@ mod tests {
 			for path in [&set_dir, &other_set_dir, &namespace_dir] {
 				std::fs::create_dir_all(path).unwrap();
 			}
-			let holder = HybridPair::generate().unwrap();
+			let holder = TripletKey::generate().unwrap();
 			for path in [&set_dir, &other_set_dir] {
 				std::fs::write(path.join("quorum_threshold"), "1").unwrap();
 				holder.public_key().to_hex_file(path.join("u0.pub")).unwrap();
 			}
-			HybridPair::generate()
+			TripletKey::generate()
 				.unwrap()
 				.public_key()
 				.to_hex_file(other_set_dir.join("e0.pub"))
@@ -5097,7 +5098,7 @@ mod tests {
 
 			let set = get_genesis_set(&set_dir);
 			let holders = set.holder_set().unwrap();
-			let quorum = HybridPair::generate().unwrap();
+			let quorum = TripletKey::generate().unwrap();
 			let quorum_key = quorum.public_key().to_bytes();
 			let (envelope, shards) = seal_quorum_key(
 				quorum.to_master_seed(),
@@ -5129,7 +5130,7 @@ mod tests {
 			let quorum_key_path = dir.path().join("quorum_key.pub");
 			quorum.public_key().to_hex_file(&quorum_key_path).unwrap();
 			let other_key_path = dir.path().join("other_key.pub");
-			HybridPair::generate()
+			TripletKey::generate()
 				.unwrap()
 				.public_key()
 				.to_hex_file(&other_key_path)
@@ -5202,7 +5203,7 @@ mod tests {
 			)
 			.unwrap();
 			let approval_path = dir.path().join("reshare.approval");
-			let signer = HybridPair::generate().unwrap();
+			let signer = TripletKey::generate().unwrap();
 
 			approve_reshare(ApproveReshareArgs {
 				pair: PairOrYubi::Pair(signer.clone()),

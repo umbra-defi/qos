@@ -292,7 +292,7 @@ async fn get_attested_ephemeral_key(
 		qos_nsm::nitro::unsafe_attestation_doc_from_der(&document).ok()?;
 	let binding = attestation_doc.public_key?;
 	let ephemeral_key =
-		qos_hybrid::HybridPublic::from_bytes(&ephemeral_public_key).ok()?;
+		qos_hybrid::PairPublic::from_bytes(&ephemeral_public_key).ok()?;
 	(ephemeral_key.attestation_binding().as_slice() == binding.as_slice())
 		.then(|| qos_hex::encode(&ephemeral_public_key))
 }

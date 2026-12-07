@@ -13,7 +13,7 @@ use qos_core::protocol::services::{
 	genesis::GenesisOutput,
 };
 use qos_crypto::sha_512;
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{TripletKey, TripletPublic};
 use qos_nsm::nitro::unsafe_attestation_doc_from_der;
 use qos_test_primitives::{ChildWrapper, PathWrapper};
 use rand::{rng, seq::SliceRandom};
@@ -193,7 +193,7 @@ async fn genesis_e2e() {
 			let share_key_path =
 				Path::new(&*personal_dir(alias)).join(private_share_key);
 
-			let share_pair = HybridPair::from_hex_file(share_key_path).unwrap();
+			let share_pair = TripletKey::from_hex_file(share_key_path).unwrap();
 
 			// Decrypt the shard with the personal key
 			let plain_text_shard =
@@ -217,10 +217,10 @@ async fn genesis_e2e() {
 		&decrypted_shards.into_iter().take(threshold).collect(),
 	)
 	.unwrap();
-	let reconstructed = HybridPair::from_master_seed(&master_secret).unwrap();
+	let reconstructed = TripletKey::from_master_seed(&master_secret).unwrap();
 	assert!(
 		reconstructed.public_key()
-			== HybridPublic::from_bytes(&genesis_output.quorum_key).unwrap()
+			== TripletPublic::from_bytes(&genesis_output.quorum_key).unwrap()
 	);
 
 	// -- CLIENT make sure each user can run `after-genesis` against their
@@ -257,7 +257,7 @@ async fn genesis_e2e() {
 			Path::new(&personal_dir(user)).join(format!("{user}.secret"));
 		let share_path =
 			Path::new(&personal_dir(user)).join(format!("{user}.share"));
-		let share_key_pair = HybridPair::from_hex_file(share_key_path).unwrap();
+		let share_key_pair = TripletKey::from_hex_file(share_key_path).unwrap();
 
 		// Check the shard is encrypted to the personal key and belongs to this
 		// genesis's envelope, and the holder kept a copy of the envelope
@@ -270,7 +270,7 @@ async fn genesis_e2e() {
 	}
 
 	// Check that we can use the DR key to decrypt the quorum key
-	let dr_key_pair = HybridPair::from_hex_file(DR_KEY_PRIVATE_PATH).unwrap();
+	let dr_key_pair = TripletKey::from_hex_file(DR_KEY_PRIVATE_PATH).unwrap();
 
 	let dr_wrapped_quorum_key = fs::read(dr_wrapped_quorum_key_path).unwrap();
 	let master_seed: zeroize::Zeroizing<[u8; 32]> = zeroize::Zeroizing::new(
@@ -278,7 +278,7 @@ async fn genesis_e2e() {
 			.try_into()
 			.unwrap(),
 	);
-	let pair = HybridPair::from_master_seed(&master_seed).unwrap();
+	let pair = TripletKey::from_master_seed(&master_seed).unwrap();
 	assert!(pair == reconstructed);
 
 	let dr_artifacts_contents = fs::File::open(dr_artifacts_path).unwrap();

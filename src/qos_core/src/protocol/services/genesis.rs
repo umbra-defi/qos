@@ -3,7 +3,7 @@
 use std::fmt;
 
 use qos_crypto::sha_512;
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{TripletKey, TripletPublic};
 use qos_nsm::types::{NsmRequest, NsmResponse};
 use serde::{Deserialize, Serialize};
 
@@ -219,7 +219,7 @@ pub(in crate::protocol) fn deal_quorum_key<N: ShareNode>(
 			let encoded = encode_shard(&envelope.deal_id, &shards[&path]);
 			Ok(GenesisMemberOutput {
 				share_set_member: member.clone(),
-				encrypted_shard: HybridPublic::from_bytes(&member.pub_key)?
+				encrypted_shard: TripletPublic::from_bytes(&member.pub_key)?
 					.encrypt(&encoded)?,
 				shard_hash: sha_512(&encoded),
 			})
@@ -235,7 +235,7 @@ pub(in crate::protocol) fn boot_genesis(
 ) -> Result<(GenesisOutput, NsmResponse), ProtocolError> {
 	genesis_set.validate()?;
 
-	let quorum_pair = HybridPair::generate()?;
+	let quorum_pair = TripletKey::generate()?;
 	let seed = quorum_pair.to_master_seed();
 	let master_seed = &seed[..];
 	let quorum_public = quorum_pair.public_key().to_bytes();
@@ -244,7 +244,7 @@ pub(in crate::protocol) fn boot_genesis(
 		deal_quorum_key(seed, &quorum_public, genesis_set)?;
 
 	let dr_key_wrapped_quorum_key = if let Some(dr_key) = &maybe_dr_key {
-		let dr_public = HybridPublic::from_bytes(dr_key)
+		let dr_public = TripletPublic::from_bytes(dr_key)
 			.map_err(ProtocolError::InvalidDRKey)?;
 		Some(dr_public.encrypt(master_seed)?)
 	} else {
@@ -304,7 +304,7 @@ mod test {
 		ProtocolState::new(Box::new(MockNsm::new()), handles, None)
 	}
 
-	fn member(index: usize, pair: &HybridPair) -> QuorumMember {
+	fn member(index: usize, pair: &TripletKey) -> QuorumMember {
 		QuorumMember {
 			alias: format!("member{index}"),
 			pub_key: pair.public_key().to_bytes(),
@@ -314,7 +314,7 @@ mod test {
 	#[test]
 	fn genesis_seals_the_quorum_key_in_an_envelope_dealt_over_the_tree() {
 		let pairs: Vec<_> =
-			(0..5).map(|_| HybridPair::generate().unwrap()).collect();
+			(0..5).map(|_| TripletKey::generate().unwrap()).collect();
 		let group =
 			|alias: &str, threshold, members: Vec<QuorumMember>| ShareGroup {
 				alias: alias.to_string(),
@@ -371,7 +371,7 @@ mod test {
 			open_quorum_key(&envelope, &output.quorum_key, &tree, &shards)
 				.unwrap();
 		assert_eq!(
-			HybridPair::from_master_seed(&seed)
+			TripletKey::from_master_seed(&seed)
 				.unwrap()
 				.public_key()
 				.to_bytes(),
@@ -381,7 +381,7 @@ mod test {
 
 	#[test]
 	fn genesis_refuses_an_invalid_tree_and_a_repeated_key() {
-		let pair = HybridPair::generate().unwrap();
+		let pair = TripletKey::generate().unwrap();
 		let over = GenesisSet {
 			members: vec![member(0, &pair)],
 			threshold: 2,
@@ -408,8 +408,8 @@ mod test {
 
 	#[test]
 	fn genesis_wraps_the_seed_to_a_dr_key() {
-		let member_pair = HybridPair::generate().unwrap();
-		let dr_pair = HybridPair::generate().unwrap();
+		let member_pair = TripletKey::generate().unwrap();
+		let dr_pair = TripletKey::generate().unwrap();
 		let genesis_set = GenesisSet {
 			members: vec![member(0, &member_pair)],
 			threshold: 1,
@@ -427,7 +427,7 @@ mod test {
 		let seed: zeroize::Zeroizing<[u8; qos_hybrid::MASTER_SEED_LEN]> =
 			zeroize::Zeroizing::new(wrapped[..].try_into().unwrap());
 		assert_eq!(
-			HybridPair::from_master_seed(&seed)
+			TripletKey::from_master_seed(&seed)
 				.unwrap()
 				.public_key()
 				.to_bytes(),

@@ -1,5 +1,5 @@
 //! Quorum protocol state machine
-use qos_hybrid::HybridPair;
+use qos_hybrid::{PairKey, TripletKey};
 use qos_nsm::NsmProvider;
 
 use super::{
@@ -296,8 +296,8 @@ pub(crate) struct ProtocolState {
 	pub provisioner: SecretBuilder,
 	pub attestor: Box<dyn NsmProvider>,
 	pub handles: Handles,
-	pending_live_ephemeral_key: Option<HybridPair>,
-	pending_quorum_key: Option<HybridPair>,
+	pending_live_ephemeral_key: Option<PairKey>,
+	pending_quorum_key: Option<TripletKey>,
 	phase: ProtocolPhase,
 }
 
@@ -332,25 +332,25 @@ impl ProtocolState {
 		self.phase
 	}
 
-	pub(crate) fn set_pending_live_ephemeral_key(&mut self, key: HybridPair) {
+	pub(crate) fn set_pending_live_ephemeral_key(&mut self, key: PairKey) {
 		self.pending_live_ephemeral_key = Some(key);
 	}
 
 	pub(crate) fn take_pending_live_ephemeral_key(
 		&mut self,
-	) -> Result<HybridPair, ProtocolError> {
+	) -> Result<PairKey, ProtocolError> {
 		self.pending_live_ephemeral_key
 			.take()
 			.ok_or(ProtocolError::MissingLiveEphemeralKey)
 	}
 
-	pub(crate) fn set_pending_quorum_key(&mut self, key: HybridPair) {
+	pub(crate) fn set_pending_quorum_key(&mut self, key: TripletKey) {
 		self.pending_quorum_key = Some(key);
 	}
 
 	pub(crate) fn take_pending_quorum_key(
 		&mut self,
-	) -> Result<HybridPair, ProtocolError> {
+	) -> Result<TripletKey, ProtocolError> {
 		self.pending_quorum_key
 			.take()
 			.ok_or(ProtocolError::MissingPendingQuorumKey)

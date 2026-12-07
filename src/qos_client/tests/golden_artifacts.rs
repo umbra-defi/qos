@@ -12,13 +12,15 @@ const QOS_CLIENT: &str = env!("CARGO_BIN_EXE_qos_client");
 const PIVOT_BYTES: &[u8] = b"mono compat pivot bytes";
 const PIVOT_SHA256_HEX: &str =
 	"6851e7d5d3200c971307b7f3d02c35dc685413215392f1b35fa5ecb53264d963";
-const MANIFEST_BORSH_LEN: usize = 18068;
+const MANIFEST_BORSH_LEN: usize = 47824;
 const MANIFEST_BORSH_SHA256_HEX: &str =
-	"f58e82abcd3fab855195788857eb5cac8ee62093458278677df6526cf1de7d66";
-const MANIFEST_ENVELOPE_BORSH_LEN: usize = 56862;
-const MANIFEST_V0_BORSH_LEN: usize = 18054;
+	"27c69707791cff43cb88742473348246b1104a9e458383ac71c7e07938d5338c";
+const MANIFEST_ENVELOPE_BORSH_LEN: usize = 94125;
+const MANIFEST_ENVELOPE_BORSH_SHA256_HEX: &str =
+	"572a3c586f7366462c53122974893f09770a8709f6a760461f50ae9d422f6855";
+const MANIFEST_V0_BORSH_LEN: usize = 47810;
 const MANIFEST_V0_BORSH_SHA256_HEX: &str =
-	"a0c19f44baa2c17089e3a476488e866c6238da3d06ffbe114141131a3a980ffd";
+	"ca10f99df86c8830b087a24e2d99432cf14606cb2113470b355c11a2a2c11e3a";
 
 const EXPECTED_MANIFEST_JSON_TEMPLATE: &str = concat!(
 	"{\"namespace\":{\"name\":\"production/signer\",\"nonce\"",
@@ -345,8 +347,9 @@ fn write_quorum_key_envelope(
 		envelope::seal_quorum_key,
 		genesis::GenesisSet,
 	};
-	let pub_key =
-		qos_hybrid::HybridPublic::from_hex_file(member_pub).unwrap().to_bytes();
+	let pub_key = qos_hybrid::TripletPublic::from_hex_file(member_pub)
+		.unwrap()
+		.to_bytes();
 	let set = GenesisSet {
 		threshold: 1,
 		members: vec![QuorumMember {
@@ -404,8 +407,8 @@ fn assert_file_borsh_hash(
 }
 
 /// Fill a golden template with the mock primary public key and `signature`.
-/// The key's bytes are pinned by `qos_hybrid`'s compatibility vectors and
-/// ML-DSA-87 signatures are hedged, so the templates pin everything else.
+/// The key's bytes and its deterministic signatures are pinned by
+/// `qos_hybrid`'s compatibility vectors, so the templates pin everything else.
 fn fill(template: &str, signature: &str) -> String {
 	let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 	let key =
@@ -451,7 +454,7 @@ fn golden_manifest_approval_and_envelope_raw_bytes() {
 		fixture.manifest_borsh_path.to_str().unwrap(),
 	]));
 	let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-	qos_hybrid::HybridPublic::from_hex_file(
+	qos_hybrid::TripletPublic::from_hex_file(
 		manifest_dir.join("tests/mock/primary.pub"),
 	)
 	.unwrap()
@@ -489,11 +492,10 @@ fn golden_manifest_approval_and_envelope_raw_bytes() {
 		MANIFEST_BORSH_LEN,
 		MANIFEST_BORSH_SHA256_HEX,
 	);
-	assert_eq!(
-		std::fs::read(&fixture.envelope_borsh_path).unwrap().len(),
+	assert_file_borsh_hash(
+		&fixture.envelope_borsh_path,
 		MANIFEST_ENVELOPE_BORSH_LEN,
-		"the envelope's hash moves with its hedged signature, so only its \
-		 length is pinned"
+		MANIFEST_ENVELOPE_BORSH_SHA256_HEX,
 	);
 	assert_file_borsh_hash(
 		&fixture.manifest_v0_borsh_path,
@@ -508,7 +510,7 @@ fn v2_commands_generate_approve_and_envelope_use_json_hash() {
 	use qos_core::protocol::services::boot::{
 		Approval, ManifestEnvelopeV2, ManifestV2, ManifestVersion,
 	};
-	use qos_hybrid::HybridPublic;
+	use qos_hybrid::TripletPublic;
 
 	let fixture = Fixture::new("v2_commands");
 
@@ -595,7 +597,7 @@ fn v2_commands_generate_approve_and_envelope_use_json_hash() {
 	let approval: Approval =
 		serde_json::from_slice(&std::fs::read(&fixture.approval_path).unwrap())
 			.unwrap();
-	let pub_key = HybridPublic::from_bytes(&approval.member.pub_key).unwrap();
+	let pub_key = TripletPublic::from_bytes(&approval.member.pub_key).unwrap();
 	assert!(pub_key.verify(&manifest_hash, &approval.signature).is_ok());
 
 	assert_success(&run_qos_client([
@@ -612,7 +614,7 @@ fn v2_commands_generate_approve_and_envelope_use_json_hash() {
 	assert_eq!(envelope.manifest.version, ManifestVersion::V2);
 	assert_eq!(envelope.manifest_set_approvals.len(), 1);
 	assert!(
-		HybridPublic::from_bytes(
+		TripletPublic::from_bytes(
 			&envelope.manifest_set_approvals[0].member.pub_key
 		)
 		.unwrap()

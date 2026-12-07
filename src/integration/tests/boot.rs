@@ -22,7 +22,7 @@ use qos_core::protocol::{
 };
 use qos_crypto::sha_256;
 use qos_host::EnclaveInfo;
-use qos_hybrid::HybridPair;
+use qos_hybrid::{PairKey, TripletKey};
 use qos_test_primitives::{ChildWrapper, PathWrapper};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -256,7 +256,7 @@ async fn standard_boot_e2e() {
 		// Read in the generated approval to check it was created correctly
 		let approval: Approval =
 			serde_json::from_slice(&fs::read(approval_path).unwrap()).unwrap();
-		let personal_pair = HybridPair::from_hex_file(
+		let personal_pair = TripletKey::from_hex_file(
 			personal_dir(alias).join(format!("{alias}.secret")),
 		)
 		.unwrap();
@@ -486,7 +486,7 @@ async fn standard_boot_e2e() {
 	let enclave_info: EnclaveInfo =
 		ureq::get(&enclave_info_url).call().unwrap().into_json().unwrap();
 	assert_eq!(enclave_info.phase, ProtocolPhase::QuorumKeyProvisioned);
-	let live_ephemeral_key = HybridPair::from_hex_file(&*eph_path).unwrap();
+	let live_ephemeral_key = PairKey::from_hex_file(&*eph_path).unwrap();
 	assert_eq!(
 		enclave_info.ephemeral_key,
 		Some(qos_hex::encode(&live_ephemeral_key.public_key().to_bytes())),

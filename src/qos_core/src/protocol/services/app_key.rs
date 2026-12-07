@@ -19,7 +19,7 @@
 //! same way straight after its manifest is approved, and pivots once it holds
 //! the app key.
 
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{PairKey, PairPublic, TripletKey, TripletPublic};
 use qos_nsm::{
 	nitro::ManifestAttestationInput,
 	types::{NsmRequest, NsmResponse},
@@ -109,7 +109,7 @@ pub fn app_key_mint_order_message(
 /// that came with a key forward from an enclave of the same manifest.
 pub(in crate::protocol) fn settle_quorum_key(
 	state: &mut ProtocolState,
-	quorum_pair: HybridPair,
+	quorum_pair: TripletKey,
 	forwarded: Option<(Vec<u8>, Vec<u8>)>,
 ) -> Result<Settled, ProtocolError> {
 	let names_minter =
@@ -152,7 +152,7 @@ pub(in crate::protocol) fn mint_app_key(
 	if !minter.names(minter_public_key) {
 		return Err(ProtocolError::AppKeyMintOrderInvalid);
 	}
-	let minter = HybridPublic::from_bytes(minter_public_key)
+	let minter = TripletPublic::from_bytes(minter_public_key)
 		.map_err(|_| ProtocolError::InvalidAppKeyMinter)?;
 	let setup_binding =
 		state.handles.get_ephemeral_key()?.public_key().attestation_binding();
@@ -167,7 +167,7 @@ pub(in crate::protocol) fn mint_app_key(
 		.map_err(|_| ProtocolError::AppKeyMintOrderInvalid)?;
 
 	let quorum_pair = take_quorum_key(state, manifest.no_quorum_key())?;
-	finish(state, quorum_pair.as_ref(), Some(&HybridPair::generate()?))
+	finish(state, quorum_pair.as_ref(), Some(&PairKey::generate()?))
 }
 
 /// Install the app key an attested enclave of this manifest sealed to this
@@ -194,7 +194,7 @@ pub(in crate::protocol) fn inject_app_key(
 fn take_quorum_key(
 	state: &mut ProtocolState,
 	no_quorum_key: bool,
-) -> Result<Option<HybridPair>, ProtocolError> {
+) -> Result<Option<TripletKey>, ProtocolError> {
 	if no_quorum_key {
 		Ok(None)
 	} else {
@@ -244,7 +244,7 @@ pub(in crate::protocol) fn export_app_key(
 /// whose `user_data` binds it.
 pub(in crate::protocol) fn seal_app_key(
 	state: &ProtocolState,
-	recipient: &HybridPublic,
+	recipient: &PairPublic,
 ) -> Result<(Vec<u8>, Vec<u8>), ProtocolError> {
 	let app_key = state.handles.get_app_key()?;
 	let encrypted_app_key = recipient.encrypt(&app_key.to_master_seed()[..])?;
@@ -273,7 +273,7 @@ fn receive_app_key(
 	state: &ProtocolState,
 	encrypted_app_key: &[u8],
 	cose_sign1_attestation_doc: &[u8],
-) -> Result<HybridPair, ProtocolError> {
+) -> Result<PairKey, ProtocolError> {
 	let not_attested = |e: qos_nsm::nitro::AttestError| {
 		ProtocolError::AppKeyTransferNotAttested(e.to_string())
 	};
@@ -311,7 +311,7 @@ fn receive_app_key(
 				.try_into()
 				.map_err(|_| ProtocolError::InvalidAppKeySecret)?,
 		);
-	HybridPair::from_master_seed(&master_seed)
+	PairKey::from_master_seed(&master_seed)
 		.map_err(|_| ProtocolError::InvalidAppKeySecret)
 }
 
@@ -320,8 +320,8 @@ fn receive_app_key(
 /// `reaper.rs`).
 fn finish(
 	state: &mut ProtocolState,
-	quorum_pair: Option<&HybridPair>,
-	app_key: Option<&HybridPair>,
+	quorum_pair: Option<&TripletKey>,
+	app_key: Option<&PairKey>,
 ) -> Result<(), ProtocolError> {
 	// The setup ephemeral key protected key delivery; apps get the live one.
 	let live_ephemeral_key = state.take_pending_live_ephemeral_key()?;
@@ -338,7 +338,7 @@ fn finish(
 
 #[cfg(test)]
 mod test {
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::{PairKey, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -379,7 +379,7 @@ mod test {
 	/// its app key minter, at `nonce`.
 	fn v2_envelope(
 		args: &TestArgs,
-		minter: Option<&HybridPair>,
+		minter: Option<&TripletKey>,
 		nonce: u32,
 	) -> VersionedManifestEnvelope {
 		let v1 = &args.manifest_envelope.manifest;
@@ -437,7 +437,7 @@ mod test {
 	fn enclave_nsm(
 		enclave: &NitroConfig,
 		manifest_hash: &[u8],
-		eph_pair: &HybridPair,
+		eph_pair: &PairKey,
 	) -> MockNsm {
 		MockNsm::new()
 			.with_pcr(0, enclave.pcr0.clone())
@@ -465,7 +465,7 @@ mod test {
 	fn setup_document(
 		nsm: &MockNsm,
 		manifest_hash: &[u8],
-		eph_pair: &HybridPair,
+		eph_pair: &PairKey,
 	) -> Vec<u8> {
 		let NsmResponse::Attestation { document } =
 			nsm.nsm_process_request(NsmRequest::Attestation {
@@ -492,9 +492,9 @@ mod test {
 	fn enclave(
 		name: &str,
 		envelope: &VersionedManifestEnvelope,
-		eph_pair: &HybridPair,
+		eph_pair: &PairKey,
 		nsm: MockNsm,
-		held: Option<(&HybridPair, Option<&HybridPair>)>,
+		held: Option<(&TripletKey, Option<&PairKey>)>,
 	) -> Enclave {
 		let path = |file: &str| {
 			PathWrapper::from(format!("/tmp/app_key_{name}.{file}"))
@@ -521,7 +521,7 @@ mod test {
 			}
 		}
 		let mut state = ProtocolState::new(Box::new(nsm), handles, None);
-		state.set_pending_live_ephemeral_key(HybridPair::generate().unwrap());
+		state.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
 		Enclave { state, _files: files }
 	}
 
@@ -532,7 +532,7 @@ mod test {
 		args: &TestArgs,
 		source: &VersionedManifestEnvelope,
 		target: &VersionedManifestEnvelope,
-		app_pair: Option<&HybridPair>,
+		app_pair: Option<&PairKey>,
 	) -> EncryptedQuorumKey {
 		let target_hash = target.manifest_hash();
 		let nsm = enclave_nsm(target.enclave(), &target_hash, &args.eph_pair);
@@ -540,7 +540,7 @@ mod test {
 		let mut source_enclave = enclave(
 			&format!("{name}_source"),
 			source,
-			&HybridPair::generate().unwrap(),
+			&PairKey::generate().unwrap(),
 			nsm,
 			Some((&args.quorum_pair, app_pair)),
 		);
@@ -554,9 +554,9 @@ mod test {
 	}
 
 	fn sign_order(
-		minter: &HybridPair,
+		minter: &TripletKey,
 		envelope: &VersionedManifestEnvelope,
-		eph_pair: &HybridPair,
+		eph_pair: &PairKey,
 	) -> Vec<u8> {
 		minter
 			.sign(&app_key_mint_order_message(
@@ -594,7 +594,7 @@ mod test {
 		assert_eq!(
 			mint_app_key(
 				&mut receiver.state,
-				&[0; qos_hybrid::SIGNATURE_LEN],
+				&vec![0; qos_hybrid::signature_len::<qos_hybrid::Triplet>()],
 				&[]
 			),
 			Err(ProtocolError::AppKeyMinterNotNamed)
@@ -605,14 +605,14 @@ mod test {
 	fn a_forward_from_another_manifest_leaves_the_boot_waiting_for_the_app_key()
 	{
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let forwarded = forward(
 			"waits",
 			&args,
 			&v2_envelope(&args, Some(&minter), 1),
 			&envelope,
-			Some(&HybridPair::generate().unwrap()),
+			Some(&PairKey::generate().unwrap()),
 		);
 		assert!(
 			forwarded.encrypted_app_key.is_none(),
@@ -639,7 +639,7 @@ mod test {
 	#[test]
 	fn the_minters_order_mints_the_app_key_on_the_boot_it_names() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let mut receiver =
 			enclave("mints", &envelope, &args.eph_pair, MockNsm::new(), None);
@@ -659,7 +659,7 @@ mod test {
 	#[test]
 	fn an_order_not_from_the_minter_or_for_another_boot_is_refused() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let mut receiver = enclave(
 			"refuses_order",
@@ -672,11 +672,11 @@ mod test {
 
 		for order in [
 			sign_order(
-				&HybridPair::generate().unwrap(),
+				&TripletKey::generate().unwrap(),
 				&envelope,
 				&args.eph_pair,
 			),
-			sign_order(&minter, &envelope, &HybridPair::generate().unwrap()),
+			sign_order(&minter, &envelope, &PairKey::generate().unwrap()),
 			sign_order(
 				&minter,
 				&v2_envelope(&args, Some(&minter), 3),
@@ -693,7 +693,7 @@ mod test {
 				"only the minter's order for this manifest and this boot mints"
 			);
 		}
-		let impostor = HybridPair::generate().unwrap();
+		let impostor = TripletKey::generate().unwrap();
 		assert_eq!(
 			mint_app_key(
 				&mut receiver.state,
@@ -716,8 +716,8 @@ mod test {
 	#[test]
 	fn a_same_manifest_forward_carries_the_app_key() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
-		let app_pair = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
+		let app_pair = PairKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let forwarded =
 			forward("carries", &args, &envelope, &envelope, Some(&app_pair));
@@ -752,8 +752,8 @@ mod test {
 	#[test]
 	fn a_waiting_boot_receives_the_app_key_from_a_provisioned_peer() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
-		let app_pair = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
+		let app_pair = PairKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let hash = envelope.manifest_hash();
 		let nsm = enclave_nsm(envelope.enclave(), &hash, &args.eph_pair);
@@ -761,7 +761,7 @@ mod test {
 		let peer = enclave(
 			"peer",
 			&envelope,
-			&HybridPair::generate().unwrap(),
+			&PairKey::generate().unwrap(),
 			nsm,
 			Some((&args.quorum_pair, Some(&app_pair))),
 		);
@@ -789,7 +789,7 @@ mod test {
 	#[test]
 	fn a_peer_refuses_to_export_to_a_boot_of_another_manifest() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let other = v2_envelope(&args, Some(&minter), 3);
 		let other_hash = other.manifest_hash();
@@ -798,9 +798,9 @@ mod test {
 		let peer = enclave(
 			"peer_refuses",
 			&envelope,
-			&HybridPair::generate().unwrap(),
+			&PairKey::generate().unwrap(),
 			nsm,
-			Some((&args.quorum_pair, Some(&HybridPair::generate().unwrap()))),
+			Some((&args.quorum_pair, Some(&PairKey::generate().unwrap()))),
 		);
 
 		assert!(matches!(
@@ -816,21 +816,21 @@ mod test {
 	#[test]
 	fn an_app_key_the_sender_did_not_attest_is_refused() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let mut forwarded = forward(
 			"forged",
 			&args,
 			&envelope,
 			&envelope,
-			Some(&HybridPair::generate().unwrap()),
+			Some(&PairKey::generate().unwrap()),
 		);
 		// Someone holding the quorum key, but not running in an enclave,
 		// swaps in an app key they know.
 		forwarded.encrypted_app_key = Some(
 			args.eph_pair
 				.public_key()
-				.encrypt(&HybridPair::generate().unwrap().to_master_seed()[..])
+				.encrypt(&TripletKey::generate().unwrap().to_master_seed()[..])
 				.unwrap(),
 		);
 		let mut receiver = enclave(
@@ -851,7 +851,7 @@ mod test {
 	#[test]
 	fn the_state_machine_waits_for_the_app_key_and_retries_a_refused_order() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = v2_envelope(&args, Some(&minter), 2);
 		let EncryptedQuorumKey {
 			encrypted_quorum_key,
@@ -879,7 +879,7 @@ mod test {
 		);
 		receiver
 			.state
-			.set_pending_live_ephemeral_key(HybridPair::generate().unwrap());
+			.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
 
 		assert_eq!(
 			receiver.state.handle_msg_response(
@@ -895,7 +895,7 @@ mod test {
 		assert_eq!(receiver.state.get_phase(), ProtocolPhase::WaitingForAppKey);
 
 		let forged = sign_order(
-			&HybridPair::generate().unwrap(),
+			&TripletKey::generate().unwrap(),
 			&envelope,
 			&args.eph_pair,
 		);
@@ -940,7 +940,7 @@ mod test {
 	/// namespace and an empty share set.
 	fn no_quorum_key_envelope(
 		args: &TestArgs,
-		minter: Option<&HybridPair>,
+		minter: Option<&TripletKey>,
 		nonce: u32,
 	) -> VersionedManifestEnvelope {
 		let VersionedManifestEnvelope::V2(envelope) =
@@ -1041,7 +1041,7 @@ mod test {
 	#[test]
 	fn a_manifest_without_a_quorum_key_runs_once_it_holds_its_app_key() {
 		let args = get_test_args();
-		let minter = HybridPair::generate().unwrap();
+		let minter = TripletKey::generate().unwrap();
 		let envelope = no_quorum_key_envelope(&args, Some(&minter), 2);
 		let mut booted = unbooted("no_quorum_mints");
 

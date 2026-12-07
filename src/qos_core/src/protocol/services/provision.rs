@@ -154,7 +154,7 @@ pub(in crate::protocol) fn provision(
 	state.provisioner.shards.clear();
 	let master_seed = opened?;
 
-	let pair = qos_hybrid::HybridPair::from_master_seed(&master_seed)?;
+	let pair = qos_hybrid::TripletKey::from_master_seed(&master_seed)?;
 	if pair.public_key().to_bytes() != quorum_key {
 		return Err(ProtocolError::ReconstructionErrorIncorrectPubKey);
 	}
@@ -167,7 +167,7 @@ pub(in crate::protocol) fn provision(
 #[cfg(test)]
 mod test {
 	use qos_crypto::sha_256;
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::{PairKey, TripletKey};
 	use qos_nsm::mock::MockNsm;
 	use qos_test_primitives::PathWrapper;
 
@@ -191,10 +191,10 @@ mod test {
 
 	struct Setup {
 		state: ProtocolState,
-		quorum_pair: HybridPair,
-		eph_pair: HybridPair,
+		quorum_pair: TripletKey,
+		eph_pair: PairKey,
 		/// Umbra's three members, then external's two.
-		members: Vec<(QuorumMember, HybridPair)>,
+		members: Vec<(QuorumMember, TripletKey)>,
 		approvals: Vec<Approval>,
 		envelope: QuorumKeyEnvelope,
 		shards: Vec<Shard>,
@@ -202,8 +202,8 @@ mod test {
 		_files: [PathWrapper<String>; 3],
 	}
 
-	fn member(alias: &str) -> (QuorumMember, HybridPair) {
-		let pair = HybridPair::generate().unwrap();
+	fn member(alias: &str) -> (QuorumMember, TripletKey) {
+		let pair = TripletKey::generate().unwrap();
 		let member = QuorumMember {
 			alias: alias.to_string(),
 			pub_key: pair.public_key().to_bytes(),
@@ -227,9 +227,9 @@ mod test {
 			files[2].display().to_string(),
 			"pivot".to_string(),
 		);
-		let eph_pair = HybridPair::generate().unwrap();
+		let eph_pair = PairKey::generate().unwrap();
 		handles.put_ephemeral_key(&eph_pair).unwrap();
-		let quorum_pair = HybridPair::generate().unwrap();
+		let quorum_pair = TripletKey::generate().unwrap();
 		let quorum_public = quorum_pair.public_key().to_bytes();
 
 		let members: Vec<_> = ["u0", "u1", "u2", "e0", "e1"]
@@ -299,7 +299,7 @@ mod test {
 
 		let mut state =
 			ProtocolState::new(Box::new(MockNsm::new()), handles, None);
-		state.set_pending_live_ephemeral_key(HybridPair::generate().unwrap());
+		state.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
 		state.transition(ProtocolPhase::WaitingForQuorumShards).unwrap();
 
 		Setup {

@@ -946,18 +946,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fips205"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a5a5dcc490a93ad15deabf0534af8b2b6e9d20e01e8066f6fcba4da7e316100"
-dependencies = [
- "rand_core 0.6.4",
- "sha2 0.10.9",
- "sha3 0.10.9",
- "zeroize",
-]
-
-[[package]]
 name = "flagset"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2927,7 +2915,6 @@ checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
 dependencies = [
  "digest 0.10.7",
  "keccak 0.1.6",
- "zeroize",
 ]
 
 [[package]]
@@ -3473,17 +3460,11 @@ version = "0.21.0"
 dependencies = [
  "aes-gcm",
  "borsh",
- "ed25519-dalek",
- "fips203",
- "fips204",
- "fips205",
- "hkdf",
  "rand_core 0.9.3",
  "serde",
- "sha2 0.10.9",
  "umbra_qos_hex",
+ "umbra_qos_hybrid_crypto",
  "umbra_qos_test_primitives",
- "x25519-dalek",
  "zeroize",
 ]
 
@@ -4140,17 +4121,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05f360fc0b24296329c78fda852a1e9ae82de9cf7b27dae4b7f62f118f77b9ed"
 dependencies = [
  "tap",
-]
-
-[[package]]
-name = "x25519-dalek"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
-dependencies = [
- "curve25519-dalek",
- "rand_core 0.6.4",
- "zeroize",
 ]
 
 [[package]]

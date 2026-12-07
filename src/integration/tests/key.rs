@@ -4,7 +4,7 @@ use integration::{
 	LOCAL_HOST, PCR3_PRE_IMAGE_PATH, PIVOT_LOOP_PATH, QOS_DIST_DIR,
 };
 use qos_crypto::{sha_256, sha_384};
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{PairKey, TripletKey, TripletPublic};
 use qos_test_primitives::{ChildWrapper, PathWrapper};
 
 const NAMESPACE: &str = "a-namespace";
@@ -162,16 +162,15 @@ async fn key_fwd_e2e() {
 	);
 
 	// Check that the quorum key got written
-	let quorum_pair = HybridPair::from_hex_file(new_secret_path).unwrap();
-	let quorum_pub = HybridPublic::from_hex_file(QUORUM_KEY_PUB_PATH).unwrap();
+	let quorum_pair = TripletKey::from_hex_file(new_secret_path).unwrap();
+	let quorum_pub = TripletPublic::from_hex_file(QUORUM_KEY_PUB_PATH).unwrap();
 	assert!(quorum_pair.public_key() == quorum_pub);
 
 	// The share-provisioned old enclave minted the app key, and the new
 	// enclave, booting the same manifest, received that same key.
 	let old_app_key =
-		HybridPair::from_hex_file("/tmp/key-fwd-e2e/old_app_key.secret")
-			.unwrap();
-	let new_app_key = HybridPair::from_hex_file(new_app_key_path).unwrap();
+		PairKey::from_hex_file("/tmp/key-fwd-e2e/old_app_key.secret").unwrap();
+	let new_app_key = PairKey::from_hex_file(new_app_key_path).unwrap();
 	assert!(
 		old_app_key.public_key() == new_app_key.public_key(),
 		"every enclave of one manifest must hold the same app key"
@@ -521,8 +520,8 @@ fn boot_old_enclave(
 	);
 
 	// Check that the enclave wrote its quorum key
-	let quorum_pair = HybridPair::from_hex_file(old_secret_path).unwrap();
-	let quorum_pub = HybridPublic::from_hex_file(QUORUM_KEY_PUB_PATH).unwrap();
+	let quorum_pair = TripletKey::from_hex_file(old_secret_path).unwrap();
+	let quorum_pub = TripletPublic::from_hex_file(QUORUM_KEY_PUB_PATH).unwrap();
 	assert!(quorum_pair.public_key() == quorum_pub);
 
 	(enclave_child_process, host_child_process)

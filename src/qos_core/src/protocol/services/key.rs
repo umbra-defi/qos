@@ -2,7 +2,7 @@
 
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use borsh::{BorshDeserialize, BorshSerialize};
-use qos_hybrid::{HybridPair, HybridPublic};
+use qos_hybrid::{PairPublic, TripletKey, TripletPublic};
 use qos_nsm::{nitro::attestation_doc_from_der, types::NsmResponse};
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ pub(in crate::protocol) fn inject_key(
 	// 1. Verify the signature over the `encrypted_quorum_key` against the
 	// Quorum Key specified in the New Manifest.
 	let quorum_public =
-		HybridPublic::from_bytes(&manifest.namespace().quorum_key)?;
+		TripletPublic::from_bytes(&manifest.namespace().quorum_key)?;
 	quorum_public
 		.verify(&encrypted_quorum_key, &signature)
 		.map_err(|_| ProtocolError::InvalidEncryptedQuorumKeySignature)?;
@@ -83,7 +83,7 @@ pub(in crate::protocol) fn inject_key(
 	// 3. Check that the decrypted Quorum Key public key matches the one
 	// specified in the New Manifest.
 	let decrypted_quorum_pair =
-		HybridPair::from_master_seed(&quorum_master_seed)
+		TripletKey::from_master_seed(&quorum_master_seed)
 			.map_err(|_| ProtocolError::InvalidQuorumSecret)?;
 	if decrypted_quorum_pair.public_key() != quorum_public {
 		return Err(ProtocolError::WrongQuorumKey);
@@ -141,12 +141,12 @@ pub(in crate::protocol) fn export_key(
 pub(in crate::protocol) fn attested_ephemeral_key(
 	attestation_doc: &AttestationDoc,
 	ephemeral_public_key: &[u8],
-) -> Result<HybridPublic, ProtocolError> {
+) -> Result<PairPublic, ProtocolError> {
 	let attested_binding = attestation_doc
 		.public_key
 		.as_ref()
 		.ok_or(ProtocolError::MissingEphemeralKey)?;
-	let eph_key = HybridPublic::from_bytes(ephemeral_public_key)
+	let eph_key = PairPublic::from_bytes(ephemeral_public_key)
 		.map_err(|_| ProtocolError::InvalidEphemeralKey)?;
 	if eph_key.attestation_binding().as_slice() != attested_binding.as_slice() {
 		return Err(ProtocolError::EphemeralKeyNotAttested);
@@ -345,7 +345,7 @@ pub(super) mod test {
 
 	use aws_nitro_enclaves_nsm_api::api::{AttestationDoc, Digest};
 	use qos_crypto::sha_256;
-	use qos_hybrid::HybridPair;
+	use qos_hybrid::{PairKey, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -377,19 +377,19 @@ pub(super) mod test {
 	pub(in crate::protocol::services) struct TestArgs {
 		pub(in crate::protocol::services) manifest_envelope: ManifestEnvelope,
 		pub(in crate::protocol::services) members_with_keys:
-			Vec<(HybridPair, QuorumMember)>,
+			Vec<(TripletKey, QuorumMember)>,
 		pub(in crate::protocol::services) att_doc: AttestationDoc,
-		pub(in crate::protocol::services) eph_pair: HybridPair,
-		pub(in crate::protocol::services) quorum_pair: HybridPair,
+		pub(in crate::protocol::services) eph_pair: PairKey,
+		pub(in crate::protocol::services) quorum_pair: TripletKey,
 		pub(in crate::protocol::services) pivot: Vec<u8>,
 	}
 
 	#[allow(clippy::too_many_lines)]
 	pub(in crate::protocol::services) fn get_test_args() -> TestArgs {
-		let quorum_pair = HybridPair::generate().unwrap();
-		let member1_pair = HybridPair::generate().unwrap();
-		let member2_pair = HybridPair::generate().unwrap();
-		let member3_pair = HybridPair::generate().unwrap();
+		let quorum_pair = TripletKey::generate().unwrap();
+		let member1_pair = TripletKey::generate().unwrap();
+		let member2_pair = TripletKey::generate().unwrap();
+		let member3_pair = TripletKey::generate().unwrap();
 
 		let pivot = b"this is a pivot binary".to_vec();
 
@@ -453,7 +453,7 @@ pub(super) mod test {
 			})
 			.collect();
 
-		let eph_pair = HybridPair::generate().unwrap();
+		let eph_pair = PairKey::generate().unwrap();
 		let eph_binding = eph_pair.public_key().attestation_binding().to_vec();
 
 		let mut pcr_map = BTreeMap::new();
@@ -700,7 +700,7 @@ pub(super) mod test {
 		fn rejects_manifest_with_approval_from_non_member() {
 			let TestArgs { mut manifest_envelope, pivot, .. } = get_test_args();
 
-			let non_member_pair = HybridPair::generate().unwrap();
+			let non_member_pair = TripletKey::generate().unwrap();
 			let non_member = QuorumMember {
 				alias: "member1".to_string(),
 				pub_key: non_member_pair.public_key().to_bytes(),
@@ -820,7 +820,7 @@ pub(super) mod test {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
 			let mut old_manifest_envelope = manifest_envelope.clone();
 			let different_quorum_key =
-				HybridPair::generate().unwrap().public_key().to_bytes();
+				TripletKey::generate().unwrap().public_key().to_bytes();
 			old_manifest_envelope.manifest.namespace.quorum_key =
 				different_quorum_key;
 
@@ -960,7 +960,7 @@ pub(super) mod test {
 		fn rejects_manifest_with_approval_from_non_member() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
 			let mut new_manifest_envelope = manifest_envelope.clone();
-			let non_member_pair = HybridPair::generate().unwrap();
+			let non_member_pair = TripletKey::generate().unwrap();
 
 			let non_member = QuorumMember {
 				alias: "member1".to_string(),
@@ -1190,8 +1190,8 @@ pub(super) mod test {
 		pub(super) fn setup_export_key_handles(
 			name: &str,
 			manifest_envelope: &ManifestEnvelope,
-			quorum_pair: &HybridPair,
-			app_pair: &HybridPair,
+			quorum_pair: &TripletKey,
+			app_pair: &PairKey,
 		) -> Handles {
 			let temp_dir = std::env::temp_dir();
 			let ephemeral_file = temp_dir
@@ -1211,10 +1211,7 @@ pub(super) mod test {
 				.to_string_lossy()
 				.into_owned();
 
-			HybridPair::generate()
-				.unwrap()
-				.to_hex_file(&ephemeral_file)
-				.unwrap();
+			PairKey::generate().unwrap().to_hex_file(&ephemeral_file).unwrap();
 			quorum_pair.to_hex_file(&quorum_file).unwrap();
 			app_pair.to_hex_file(&app_key_file).unwrap();
 			std::fs::write(
@@ -1237,7 +1234,7 @@ pub(super) mod test {
 		/// booted with `manifest_envelope` and `eph_pair`.
 		pub(super) fn new_enclave_mock_nsm(
 			manifest_envelope: &ManifestEnvelope,
-			eph_pair: &HybridPair,
+			eph_pair: &PairKey,
 		) -> MockNsm {
 			let manifest = &manifest_envelope.manifest;
 			let setup_commitment_pcr =
@@ -1271,7 +1268,7 @@ pub(super) mod test {
 		pub(super) fn signed_attestation_document(
 			nsm: &MockNsm,
 			manifest_envelope: &ManifestEnvelope,
-			eph_pair: &HybridPair,
+			eph_pair: &PairKey,
 		) -> Vec<u8> {
 			let NsmResponse::Attestation { document } = nsm
 				.nsm_process_request(NsmRequest::Attestation {
@@ -1297,7 +1294,7 @@ pub(super) mod test {
 				"export_key_works_with_fully_verified_attestation_doc",
 				&manifest_envelope,
 				&quorum_pair,
-				&HybridPair::generate().unwrap(),
+				&PairKey::generate().unwrap(),
 			);
 
 			let nsm = new_enclave_mock_nsm(&manifest_envelope, &eph_pair);
@@ -1328,7 +1325,7 @@ pub(super) mod test {
 			let decrypted_quorum_secret =
 				eph_pair.decrypt(&encrypted_quorum_key).unwrap();
 			let reconstructed_quorum_pair =
-				HybridPair::from_master_seed(&zeroize::Zeroizing::new(
+				TripletKey::from_master_seed(&zeroize::Zeroizing::new(
 					decrypted_quorum_secret[..].try_into().unwrap(),
 				))
 				.unwrap();
@@ -1360,7 +1357,7 @@ pub(super) mod test {
 				"export_key_rejects_doc_not_signed_by_the_trusted_root",
 				&manifest_envelope,
 				&quorum_pair,
-				&HybridPair::generate().unwrap(),
+				&PairKey::generate().unwrap(),
 			);
 
 			let nsm = new_enclave_mock_nsm(&manifest_envelope, &eph_pair);
@@ -1395,7 +1392,7 @@ pub(super) mod test {
 				"export_key_rejects_doc_with_wrong_pcrs",
 				&manifest_envelope,
 				&quorum_pair,
-				&HybridPair::generate().unwrap(),
+				&PairKey::generate().unwrap(),
 			);
 
 			// PCR0 does not match the manifest.
@@ -1428,7 +1425,7 @@ pub(super) mod test {
 				"export_key_rejects_an_ephemeral_key_the_doc_does_not_bind",
 				&manifest_envelope,
 				&quorum_pair,
-				&HybridPair::generate().unwrap(),
+				&PairKey::generate().unwrap(),
 			);
 
 			let nsm = new_enclave_mock_nsm(&manifest_envelope, &eph_pair);
@@ -1438,7 +1435,7 @@ pub(super) mod test {
 				&eph_pair,
 			);
 			let substituted_key =
-				HybridPair::generate().unwrap().public_key().to_bytes();
+				PairKey::generate().unwrap().public_key().to_bytes();
 
 			let mut state = ProtocolState::new(Box::new(nsm), handles, None);
 			let Err(err) = export_key(
@@ -1478,10 +1475,7 @@ pub(super) mod test {
 			quorum_pair.to_hex_file(&*quorum_file).unwrap();
 			let app_key_file =
 				PathWrapper::from("export_key_inner_works.app.secret");
-			HybridPair::generate()
-				.unwrap()
-				.to_hex_file(&*app_key_file)
-				.unwrap();
+			PairKey::generate().unwrap().to_hex_file(&*app_key_file).unwrap();
 
 			std::fs::write(
 				&*manifest_file,
@@ -1518,7 +1512,7 @@ pub(super) mod test {
 			let decrypted_quorum_secret =
 				eph_pair.decrypt(&encrypted_quorum_key).unwrap();
 			let reconstructed_quorum_pair =
-				HybridPair::from_master_seed(&zeroize::Zeroizing::new(
+				TripletKey::from_master_seed(&zeroize::Zeroizing::new(
 					decrypted_quorum_secret[..].try_into().unwrap(),
 				))
 				.unwrap();
@@ -1565,7 +1559,7 @@ pub(super) mod test {
 			);
 			let mut protocol_state =
 				ProtocolState::new(Box::new(MockNsm::new()), handles, None);
-			let live_eph_pair = HybridPair::generate().unwrap();
+			let live_eph_pair = PairKey::generate().unwrap();
 			protocol_state
 				.set_pending_live_ephemeral_key(live_eph_pair.clone());
 			protocol_state
@@ -1623,7 +1617,7 @@ pub(super) mod test {
 			)
 			.unwrap();
 
-			let wrong_key = HybridPair::generate().unwrap();
+			let wrong_key = TripletKey::generate().unwrap();
 			let encrypted_quorum_key = eph_pair
 				.public_key()
 				.encrypt(&wrong_key.to_master_seed()[..])
@@ -1686,7 +1680,7 @@ pub(super) mod test {
 			)
 			.unwrap();
 
-			let wrong_key = HybridPair::generate().unwrap();
+			let wrong_key = TripletKey::generate().unwrap();
 			let encrypted_quorum_key = eph_pair
 				.public_key()
 				.encrypt(&quorum_pair.to_master_seed()[..])

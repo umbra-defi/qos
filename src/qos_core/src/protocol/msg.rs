@@ -116,7 +116,7 @@ pub enum ProtocolMsg {
 		/// Should be `[NsmResponse::Attestation`]
 		nsm_response: NsmResponse,
 		/// The setup Ephemeral Key. The attestation's `public_key` field holds
-		/// only its `qos_hybrid::HybridPublic::attestation_binding`, which
+		/// only its `qos_hybrid::TripletPublic::attestation_binding`, which
 		/// clients must check before encrypting to it.
 		#[serde(with = "qos_hex::serde")]
 		ephemeral_public_key: Vec<u8>,
@@ -126,7 +126,7 @@ pub enum ProtocolMsg {
 	BootGenesisRequest {
 		/// Parameters for creating a Share Set
 		set: GenesisSet,
-		/// Optionally include a `qos_hybrid::HybridPublic` key for encrypting the
+		/// Optionally include a `qos_hybrid::TripletPublic` key for encrypting the
 		/// quorum key too. Intended for disaster recovery.
 		#[serde(
 			default,
