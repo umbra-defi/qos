@@ -1,0 +1,31 @@
+[package]
+name = "umbra_qos_hybrid_crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+description = "Umbra's fixed hybrid suites (ML-DSA-87 + ECDSA P-521 pair, ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521 triplet, ML-KEM-1024 + HQC-5 + ECDH P-521 sealing under AES-256-GCM): a verbatim copy of umbra-defi/nimbus-core libs/rust/hybrid-crypto"
+repository = "https://github.com/umbra-defi/qos"
+keywords = ["quorumos", "ml-kem", "hqc", "ml-dsa", "slh-dsa"]
+categories = ["cryptography"]
+
+[dependencies]
+aes-gcm = "0.10"
+ecdsa = { version = "0.16", default-features = false, features = ["arithmetic", "hazmat"] }
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+fips203 = "0.4"
+fips204 = "0.4"
+hqc5 = { path = "../qos_hqc5", package = "umbra_qos_hqc5", version = "0.21.0" }
+p521 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh", "std"] }
+sha2 = "0.10"
+sha3 = "0.10"
+slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+subtle = "2.6"
+zeroize = { version = "1.8", features = ["derive"] }
+
+[dev-dependencies]
+hex = "0.4"
+
+[lib]
+name = "umbra_hybrid_crypto"
+path = "src/lib.rs"

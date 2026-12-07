@@ -13,6 +13,7 @@ members = [
   "src/qos_test_harness",
   "src/qos_test_primitives",
   "src/qos_hybrid",
+  "src/qos_hybrid_crypto",
   "src/qos_hqc5",
   "src/qos_nsm",
   "src/qos_nested_shamir",
@@ -37,6 +38,7 @@ default-members = [
   "src/qos_test_harness",
   "src/qos_test_primitives",
   "src/qos_hybrid",
+  "src/qos_hybrid_crypto",
   "src/qos_hqc5",
   "src/qos_nsm",
   "src/qos_nested_shamir",
@@ -128,6 +130,7 @@ qos_net = { path = "src/qos_net", package = "umbra_qos_net", version = "0.21.0",
 qos_test_harness = { path = "src/qos_test_harness", version = "0.14.1" }
 qos_nsm = { path = "src/qos_nsm", package = "umbra_qos_nsm", version = "0.21.0", default-features = false }
 qos_hybrid = { path = "src/qos_hybrid", package = "umbra_qos_hybrid", version = "0.21.0" }
+qos_hybrid_crypto = { path = "src/qos_hybrid_crypto", package = "umbra_qos_hybrid_crypto", version = "0.21.0" }
 qos_hqc5 = { path = "src/qos_hqc5", package = "umbra_qos_hqc5", version = "0.21.0" }
 qos_nested_shamir = { path = "src/qos_nested_shamir", package = "umbra_qos_nested_shamir", version = "0.21.0" }
 qos_test_primitives = { path = "src/qos_test_primitives", package = "umbra_qos_test_primitives", version = "0.21.0" }
@@ -142,10 +145,39 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+[profile.dev.package.fips205]
+opt-level = 3
+
+# The hybrid-crypto suite (SLH-DSA-SHAKE-256s, HQC-5, P-521, Keccak) takes minutes unoptimized;
+# keep tests fast.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
 [profile.dev.package.umbra_qos_hqc5]
 opt-level = 3
 
-[profile.dev.package.fips205]
+[profile.dev.package.umbra_qos_hybrid_crypto]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.dev.package.ecdsa]
+opt-level = 3
+
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+
+[profile.dev.package.primeorder]
+opt-level = 3
+
+[profile.dev.package.p521]
+opt-level = 3
+
+[profile.dev.package.fips204]
 opt-level = 3
 
 [profile.dev.package.sha2]
