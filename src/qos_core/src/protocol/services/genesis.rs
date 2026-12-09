@@ -193,7 +193,7 @@ impl fmt::Debug for GenesisOutput {
 }
 
 /// Seals `master_seed` under a fresh envelope key dealt over `holders`' tree, and encrypts each
-/// holder's encoded shard to its key, depth first. Genesis and reshare both deal this way.
+/// holder's encoded shard to its key, depth first.
 ///
 /// # Errors
 ///

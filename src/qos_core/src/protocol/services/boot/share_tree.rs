@@ -5,7 +5,7 @@
 //! threshold. The quorum key's master seed is sealed in a [`super::super::envelope`] whose key is
 //! dealt down that tree, so holders recover the envelope key, never the seed itself.
 //!
-//! Two forms of the tree exist. Genesis and reshare take a [`GenesisSet`]-shaped tree of
+//! Two forms of the tree exist. Genesis takes a [`GenesisSet`]-shaped tree of
 //! [`ShareGroup`]s whose members carry their full hybrid keys, because each holder's shard is
 //! sealed to its key. A manifest names only [`MemberDigest`]s: an alias and the two digests of the
 //! key, as [`member_digests`] computes them, so it commits to who holds a shard without carrying
@@ -36,7 +36,7 @@ pub const HOLDER_RECEIVING_KEY_DOMAIN: &[u8] =
 /// under.
 pub const HOLDER_SIGNING_KEY_DOMAIN: &[u8] = b"qos/share-holder/signing-key/v1";
 
-/// A threshold group of a genesis or reshare tree: one child of its parent, satisfied once
+/// A threshold group of a genesis tree: one child of its parent, satisfied once
 /// `threshold` of its own members and groups are. Members carry their full keys.
 #[derive(
 	PartialEq,
@@ -197,7 +197,7 @@ impl MemberDigest {
 	}
 }
 
-/// A node of a genesis or reshare tree, whose members carry full keys.
+/// A node of a genesis tree, whose members carry full keys.
 pub trait ShareNode {
 	/// Children that must be satisfied to recover this node's secret.
 	fn threshold(&self) -> u32;

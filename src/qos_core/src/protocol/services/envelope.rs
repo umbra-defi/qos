@@ -1,7 +1,7 @@
 //! The quorum key envelope: the quorum key's master seed sealed under a fresh 64-byte envelope key,
-//! which is dealt down the share set's holder tree with [`qos_nested_shamir`]. The seed itself is
-//! never split, so a reshare can seal the same seed under a new key dealt over a new tree, and the
-//! quorum key outlives any one set of holders.
+//! which is dealt down the share set's holder tree with [`qos_nested_shamir`]. Genesis deals the
+//! one envelope a quorum key ever has: nothing seals the seed again, so the holders genesis names
+//! are the quorum key's holders for as long as it lives.
 //!
 //! # Encoding
 //!
