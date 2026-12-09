@@ -73,7 +73,7 @@ missing_docs = "warn"
 
 [workspace.dependencies]
 # External dependencies
-aes-gcm = { version = "0.10.3", features = ["aes", "alloc"], default-features = false }
+aes-gcm = { version = "0.11.1", features = ["aes", "alloc", "zeroize"], default-features = false }
 aws-nitro-enclaves-cose = { version = "0.5", default-features = false }
 aws-nitro-enclaves-nsm-api = { version = "0.4", default-features = false }
 axum = { version = "0.8", features = ["http1", "tokio", "json"], default-features = false }
@@ -88,7 +88,7 @@ futures = { version = "0.3.30" }
 der = { version = "0.7", default-features = false }
 hex-literal = "0.4.0"
 hickory-resolver = { version = "0.26.2", features = ["tokio", "dnssec-ring"], default-features = false }
-hkdf = { version = "0.12", default-features = false }
+hkdf = { version = "0.13.0", default-features = false }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "zeroize"] }
 hmac = { version = "0.12", default-features = false }
 httparse = { version = "1.9.4", default-features = false }
@@ -104,7 +104,7 @@ rustls = { version = "0.23.46" }
 serde = { version = "1", features = ["derive"], default-features = false }
 serde_bytes = { version = "0.11.10", default-features = false }
 serde_json = { version = "1" }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11.0", features = ["zeroize"], default-features = false }
 thiserror = { version = "2.0.12", features = ["std"], default-features = false }
 tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"], default-features = false }
 tokio-rustls = { version = "0.26.2" }

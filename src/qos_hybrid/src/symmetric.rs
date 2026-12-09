@@ -67,7 +67,7 @@ impl AesGcm256Secret {
 
 		let encrypted_message = Aes256Gcm::new_from_slice(&self.secret[..])
 			.map_err(|_| HybridError::FailedToCreateAes256GcmCipher)?
-			.encrypt(Nonce::from_slice(&nonce), payload)
+			.encrypt(&Nonce::from(nonce), payload)
 			.map_err(|_| HybridError::AesGcm256EncryptError)?;
 
 		borsh::to_vec(&SymmetricEnvelope { nonce, encrypted_message })
@@ -94,7 +94,7 @@ impl AesGcm256Secret {
 
 		Aes256Gcm::new_from_slice(&self.secret[..])
 			.map_err(|_| HybridError::FailedToCreateAes256GcmCipher)?
-			.decrypt(Nonce::from_slice(&nonce), payload)
+			.decrypt(&Nonce::from(nonce), payload)
 			.map(Zeroizing::new)
 			.map_err(|_| HybridError::AesGcm256DecryptError)
 	}
