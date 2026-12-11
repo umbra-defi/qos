@@ -256,6 +256,22 @@ fn validate_manifest(
 		}
 	}
 
+	// 4b. Check that the New Manifest names the Share Set of the Local Manifest
+	// exactly: every holder, alias and position, every threshold and the
+	// envelope digest. Genesis deals a quorum key's envelope once, so its
+	// holders are permanent, and a manifest naming any others would claim a
+	// custody no shard backs.
+	if old_manifest.share_set() != new_manifest.share_set() {
+		return Err(ProtocolError::DifferentShareSet {
+			expected: qos_hex::encode(&canonical_json_hash(
+				&old_manifest.share_set(),
+			)),
+			actual: qos_hex::encode(&canonical_json_hash(
+				&new_manifest.share_set(),
+			)),
+		});
+	}
+
 	// 5. Check that the Namespace of the Local Manifest matches the namespace
 	// of the New Manifest. Namespaces are a social construct, but we only want
 	// to allow forwarding a Quorum Key to Nodes in the same Namespace to help
@@ -754,6 +770,14 @@ pub(super) mod test {
 
 	mod validate_manifest {
 		use super::*;
+		use crate::protocol::services::{
+			app_key::test::{approved, v2_envelope},
+			boot::{
+				MemberDigest,
+				manifest::{VersionedManifestEnvelope, v2::ShareSetV2},
+			},
+		};
+
 		#[test]
 		fn accepts_matching_manifests() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
@@ -860,6 +884,116 @@ pub(super) mod test {
 				),
 				Err(ProtocolError::DifferentManifestSet { .. })
 			));
+		}
+
+		type ShareSetChange = Box<dyn FnOnce(&mut ShareSetV2)>;
+
+		/// The test manifest as a v2 envelope at `nonce`, approved, whose share
+		/// set is 2 of the three test members and an envelope digest, changed by
+		/// `change`.
+		fn v2_with_share_set(
+			args: &TestArgs,
+			nonce: u32,
+			change: impl FnOnce(&mut ShareSetV2),
+		) -> VersionedManifestEnvelope {
+			let VersionedManifestEnvelope::V2(envelope) =
+				v2_envelope(args, None, nonce)
+			else {
+				unreachable!("v2_envelope builds a v2 envelope")
+			};
+			let mut manifest = envelope.manifest;
+			manifest.share_set = ShareSetV2 {
+				threshold: 2,
+				members: args
+					.members_with_keys
+					.iter()
+					.map(|(_, member)| {
+						MemberDigest::from_member(member).unwrap()
+					})
+					.collect(),
+				groups: vec![],
+				envelope_digest: Some(vec![9; 64]),
+			};
+			change(&mut manifest.share_set);
+			approved(args, manifest)
+		}
+
+		#[test]
+		fn accepts_a_v2_manifest_naming_the_same_share_set() {
+			let args = get_test_args();
+			let new_manifest_envelope = v2_with_share_set(&args, 2, |_| {});
+			let old_manifest_envelope = v2_with_share_set(&args, 1, |_| {});
+
+			assert!(!matches!(
+				validate_manifest(
+					new_manifest_envelope,
+					old_manifest_envelope,
+					&args.att_doc
+				),
+				Err(ProtocolError::DifferentShareSet { .. })
+			));
+		}
+
+		#[test]
+		fn refuses_a_manifest_naming_another_share_set() {
+			let args = get_test_args();
+			let new_manifest_envelope = v2_with_share_set(&args, 2, |_| {});
+			let changes: [(&str, ShareSetChange); 5] = [
+				("a lower threshold", Box::new(|set| set.threshold = 1)),
+				(
+					"a removed holder",
+					Box::new(|set| {
+						set.members.pop();
+					}),
+				),
+				(
+					"holders in other positions",
+					Box::new(|set| set.members.reverse()),
+				),
+				(
+					"a renamed holder",
+					Box::new(|set| {
+						set.members[0].alias = "renamed".to_string();
+					}),
+				),
+				(
+					"another envelope digest",
+					Box::new(|set| set.envelope_digest = Some(vec![7; 64])),
+				),
+			];
+
+			for (change, apply) in changes {
+				let old_manifest_envelope = v2_with_share_set(&args, 1, apply);
+				assert!(
+					matches!(
+						validate_manifest(
+							new_manifest_envelope.clone(),
+							old_manifest_envelope,
+							&args.att_doc
+						),
+						Err(ProtocolError::DifferentShareSet { .. })
+					),
+					"the holders genesis named are permanent, so key forward must refuse {change}"
+				);
+			}
+		}
+
+		#[test]
+		fn refuses_a_v2_manifest_forwarded_from_a_v1_manifest() {
+			let args = get_test_args();
+			let new_manifest_envelope = v2_with_share_set(&args, 2, |_| {});
+
+			assert!(
+				matches!(
+					validate_manifest(
+						new_manifest_envelope,
+						&args.manifest_envelope,
+						&args.att_doc
+					),
+					Err(ProtocolError::DifferentShareSet { .. })
+				),
+				"a v1 manifest names no envelope holders, so a v2 manifest naming some differs"
+			);
 		}
 
 		#[test]

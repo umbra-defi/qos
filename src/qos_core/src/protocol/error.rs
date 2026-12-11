@@ -244,9 +244,14 @@ pub enum ProtocolError {
 	QuorumKeyEnvelope(String),
 	/// A shard was posted before the quorum key envelope the manifest names.
 	QuorumKeyEnvelopeNotProvided,
-	/// A reshare's approvals do not sign it, or do not satisfy both the current holder tree and
-	/// the manifest set.
-	ReshareNotApproved(String),
+	/// A key forward's new manifest names another share set than the local
+	/// manifest: the holders genesis named are permanent.
+	DifferentShareSet {
+		/// Canonical JSON hash of the local manifest's share set, as hex.
+		expected: String,
+		/// Canonical JSON hash of the new manifest's share set, as hex.
+		actual: String,
+	},
 }
 
 impl From<std::io::Error> for ProtocolError {
@@ -517,8 +522,11 @@ impl std::fmt::Display for ProtocolError {
 				f,
 				"post the quorum key envelope the manifest names before any shard"
 			),
-			Self::ReshareNotApproved(reason) => {
-				write!(f, "reshare not approved: {reason}")
+			Self::DifferentShareSet { expected, actual } => {
+				write!(
+					f,
+					"different share set: expected {expected}, got {actual}"
+				)
 			}
 		}
 	}

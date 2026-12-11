@@ -1,7 +1,7 @@
 //! The quorum key envelope: the quorum key's master seed sealed under a fresh 64-byte envelope key,
-//! which is dealt down the share set's holder tree with [`qos_nested_shamir`]. The seed itself is
-//! never split, so a reshare can seal the same seed under a new key dealt over a new tree, and the
-//! quorum key outlives any one set of holders.
+//! which is dealt down the share set's holder tree with [`qos_nested_shamir`]. Genesis deals the
+//! one envelope a quorum key ever has: nothing seals the seed again, so the holders genesis names
+//! are the quorum key's holders for as long as it lives.
 //!
 //! # Encoding
 //!
@@ -117,10 +117,7 @@ pub fn seal_quorum_key(
 	};
 	let aad = associated_data(quorum_public_key, &envelope);
 	envelope.ciphertext = cipher(&envelope_key)?
-		.encrypt(
-			Nonce::from_slice(&nonce),
-			Payload { msg: master_seed, aad: &aad },
-		)
+		.encrypt(&Nonce::from(nonce), Payload { msg: master_seed, aad: &aad })
 		.map_err(|_| envelope_error("sealing the master seed failed"))?;
 	Ok((envelope, dealt.shards))
 }
@@ -155,7 +152,7 @@ pub fn open_quorum_key(
 	let seed = Zeroizing::new(
 		cipher(&envelope_key)?
 			.decrypt(
-				Nonce::from_slice(&envelope.nonce),
+				&Nonce::from(envelope.nonce),
 				Payload { msg: &envelope.ciphertext, aad: &aad },
 			)
 			.map_err(|_| {

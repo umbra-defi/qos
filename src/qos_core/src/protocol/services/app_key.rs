@@ -337,7 +337,7 @@ fn finish(
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
 	use qos_hybrid::{PairKey, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
@@ -377,7 +377,7 @@ mod test {
 
 	/// The test manifest as v2, approved by two members, naming `minter` as
 	/// its app key minter, at `nonce`.
-	fn v2_envelope(
+	pub(in crate::protocol::services) fn v2_envelope(
 		args: &TestArgs,
 		minter: Option<&TripletKey>,
 		nonce: u32,
@@ -408,7 +408,7 @@ mod test {
 	}
 
 	/// `manifest` as a v2 envelope approved by two members.
-	fn approved(
+	pub(in crate::protocol::services) fn approved(
 		args: &TestArgs,
 		manifest: ManifestV2,
 	) -> VersionedManifestEnvelope {

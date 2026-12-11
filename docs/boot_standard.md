@@ -104,8 +104,9 @@ Node is reachable through `qos_host`.
     digests of their receiving and signing key halves, and `envelopeDigest`
     names the quorum key envelope: the quorum key's master seed sealed under an
     envelope key that genesis dealt down the tree. Holders recover the envelope
-    key, never the quorum key itself, so a reshare can deal a new envelope key
-    over a new tree and keep the quorum key.
+    key, never the quorum key itself. The holders genesis names are permanent:
+    nothing deals the envelope key again, and key forward refuses a manifest
+    that names another Share Set.
 
 2) The Node gets a `BootStandardRequest` from the Client.
 

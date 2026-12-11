@@ -5,9 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Releases of this fork are tagged `umbra-v<version>`, one tag for the whole workspace. Upstream
+tkhq/qos tags each crate as `<crate>-v<version>` and reuses the same version numbers for different
+code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release, never this fork.
+
 ## [Unreleased]
 
-## [0.22.0](https://github.com/umbra-defi/qos/compare/v0.21.0...v0.22.0) - 2026-12-07
+## [0.23.0](https://github.com/umbra-defi/qos/compare/umbra-v0.22.0...umbra-v0.23.0) - 2026-12-10
+
+### Breaking
+- The holders a genesis names are permanent. The enclave no longer answers
+  `ReshareQuorumKeyRequest`, and `ReshareQuorumKeyRequest`, `ReshareQuorumKeyResponse`,
+  `ReshareNotApproved` and the `reshare` module are gone, with `qos_client`'s `approve-reshare`,
+  `reshare-quorum-key` and `after-reshare`. Replacing a holder means a genesis of a new quorum
+  key. The removed variants were the last of their enums, so no other variant's borsh tag moves.
+- Key forward refuses a new manifest whose share set differs from the local manifest's in any
+  threshold, holder, alias, position, group or envelope digest (`DifferentShareSet`, the new last
+  `ProtocolError` variant), so the manifest set cannot name other holders for a quorum key.
+- aes-gcm 0.11.1, hkdf 0.13.0 and sha2 0.11.0 replace 0.10, 0.12 and 0.10, with their `zeroize`
+  features on: AES-GCM key schedules, GHASH keys, HMAC and SHA-2 state are wiped on drop. Ported
+  from upstream tkhq/qos 0.17.0. `umbra_qos_hybrid_crypto` stays on aes-gcm 0.10 and sha2 0.10
+  as a verbatim copy of nimbus-core's hybrid-crypto.
+
+## [0.22.0](https://github.com/umbra-defi/qos/compare/umbra-v0.21.0...umbra-v0.22.0) - 2026-12-07
 
 ### Breaking
 - Every QOS key is built on Umbra's hybrid-crypto suite, copied in as `umbra_qos_hybrid_crypto`
@@ -25,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   framed Keccak-512), member digest and manifest hash changes: a 0.22 client cannot verify a 0.21
   genesis or approval, and every colour re-genesises.
 
-## [0.21.0](https://github.com/umbra-defi/qos/compare/v0.20.0...v0.21.0) - 2026-11-27
+## [0.21.0](https://github.com/umbra-defi/qos/compare/umbra-v0.20.0...umbra-v0.21.0) - 2026-11-27
 
 ### Breaking
 - A hybrid signature is ML-DSA-87 || SLH-DSA-SHA2-256s || Ed25519 (34483 bytes) and verifies only
@@ -37,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HybridSignPair::from_seeds` takes the SLH-DSA seeds as `SlhDsaSeeds`, and
   `HybridPublic::component_public_keys` returns five keys, SLH-DSA fourth.
 
-## [0.20.0](https://github.com/umbra-defi/qos/compare/v0.19.0...v0.20.0) - 2026-11-25
+## [0.20.0](https://github.com/umbra-defi/qos/compare/umbra-v0.19.0...umbra-v0.20.0) - 2026-11-25
 
 ### Breaking
 - The v2 Manifest Set is a tree, as the Share Set is: `ManifestSetV2` gains `groups` of
@@ -56,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `qos_client` reads the Manifest Set directory as a tree, groups named by dotted path, and
   `generate-manifest-envelope` requires the collected approvals to satisfy it.
 
-## [0.19.0](https://github.com/umbra-defi/qos/compare/v0.18.0...v0.19.0) - 2026-11-24
+## [0.19.0](https://github.com/umbra-defi/qos/compare/umbra-v0.18.0...umbra-v0.19.0) - 2026-11-24
 
 ### Breaking
 - The quorum key is no longer split directly. Genesis seals its master seed in a quorum key
@@ -105,7 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `boot-genesis` counted only the share set's root members against the genesis output, so any tree
   with groups failed its check.
 
-## [0.18.0](https://github.com/umbra-defi/qos/compare/v0.17.0...v0.18.0) - 2026-11-24
+## [0.18.0](https://github.com/umbra-defi/qos/compare/umbra-v0.17.0...umbra-v0.18.0) - 2026-11-24
 
 ### Breaking
 - `VersionedManifest::share_set` and `VersionedManifestEnvelope::share_set` return a
@@ -127,7 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declares a group, `<group>.<subgroup>.quorum_threshold` a group inside it, `<group>.<alias>.pub`
   a member. Approving a manifest checks its share tree is valid.
 
-## [0.17.0](https://github.com/umbra-defi/qos/compare/qos_core-v0.16.2...v0.17.0) - 2026-11-19
+## [0.17.0](https://github.com/umbra-defi/qos/compare/qos_core-v0.16.2...umbra-v0.17.0) - 2026-11-19
 
 The first release of the umbra-defi/qos fork, from tkhq/qos 0.16.2. Every crate is published as
 `umbra_qos_*` and takes this version.
