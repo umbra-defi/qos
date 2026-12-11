@@ -525,4 +525,71 @@ mod tests {
 			nitro::cert_from_pem(nitro::AWS_ROOT_CERT_PEM).unwrap()
 		);
 	}
+
+	#[test]
+	fn a_document_made_after_a_manifest_boot_is_not_a_pre_boot_document() {
+		let user_data = vec![1, 2, 3];
+		let document = |nsm: &MockNsm| {
+			nitro::unsafe_attestation_doc_from_der(&attestation_document(nsm))
+				.unwrap()
+		};
+		let pcr = |index: u8| vec![index; nitro::PCR_SHA384_LEN];
+		let seeded = || {
+			(0..4).fold(MockNsm::new(), |nsm, index| {
+				nsm.with_pcr(u16::from(index), pcr(index))
+			})
+		};
+		let before_boot = |doc: &AttestationDoc| {
+			nitro::verify_attestation_doc_before_manifest_boot(
+				doc,
+				&user_data,
+				&pcr(0),
+				&pcr(1),
+				&pcr(2),
+				&pcr(3),
+			)
+		};
+
+		let fresh = document(&seeded());
+		before_boot(&fresh).unwrap();
+
+		let mut lists_only_locked_pcrs = document(&seeded());
+		lists_only_locked_pcrs.pcrs.retain(|index, _| *index < 16);
+		before_boot(&lists_only_locked_pcrs).unwrap();
+
+		for extended in [
+			nitro::SETUP_MANIFEST_COMMITMENT_PCR_INDEX,
+			nitro::LIVE_MANIFEST_COMMITMENT_PCR_INDEX,
+			nitro::MANIFEST_ONLY_COMMITMENT_PCR_INDEX,
+		] {
+			let nsm = seeded();
+			assert!(matches!(
+				nsm.nsm_process_request(NsmRequest::ExtendPCR {
+					index: extended,
+					data: b"manifest commitment".to_vec(),
+				}),
+				NsmResponse::ExtendPCR { .. }
+			));
+			let booted = document(&nsm);
+
+			assert!(
+				matches!(
+					before_boot(&booted),
+					Err(nitro::AttestError::ManifestCommitmentPcrExtended {
+						index
+					}) if index == extended
+				),
+				"a document with PCR{extended} extended must be refused"
+			);
+			nitro::verify_attestation_doc_against_user_input(
+				&booted,
+				&user_data,
+				&pcr(0),
+				&pcr(1),
+				&pcr(2),
+				&pcr(3),
+			)
+			.expect("PCR0 to PCR3 alone cannot tell the two documents apart");
+		}
+	}
 }

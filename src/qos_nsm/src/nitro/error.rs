@@ -105,6 +105,13 @@ pub enum AttestError {
 		/// Actual value as hex string.
 		actual: String,
 	},
+	/// A document that must predate any manifest boot has a manifest
+	/// commitment PCR set, so its enclave had booted a manifest and may run a
+	/// pivot.
+	ManifestCommitmentPcrExtended {
+		/// PCR index.
+		index: u16,
+	},
 }
 
 impl From<webpki::Error> for AttestError {
@@ -199,6 +206,12 @@ impl std::fmt::Display for AttestError {
 				write!(
 					f,
 					"different PCR{index}: expected {expected}, got {actual}"
+				)
+			}
+			Self::ManifestCommitmentPcrExtended { index } => {
+				write!(
+					f,
+					"PCR{index} is extended: the enclave had booted a manifest when it made this document"
 				)
 			}
 		}

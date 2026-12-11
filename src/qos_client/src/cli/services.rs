@@ -35,7 +35,7 @@ use qos_nsm::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
 		cert_from_pem, unsafe_attestation_doc_from_der,
 		verify_attestation_doc_against_manifest_setup,
-		verify_attestation_doc_against_user_input,
+		verify_attestation_doc_before_manifest_boot,
 	},
 	types::NsmResponse,
 };
@@ -514,7 +514,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
 		let user_data = &genesis_output.qos_hash();
-		verify_attestation_doc_against_user_input(
+		verify_attestation_doc_before_manifest_boot(
 			&attestation_doc,
 			user_data,
 			&qos_pcrs.pcr0,
@@ -711,7 +711,7 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
 		let user_data = &genesis_output.qos_hash();
-		verify_attestation_doc_against_user_input(
+		verify_attestation_doc_before_manifest_boot(
 			&attestation_doc,
 			user_data,
 			&qos_pcrs.pcr0,
