@@ -17,7 +17,9 @@
 use std::collections::{BTreeSet, HashSet};
 
 use qos_hybrid::{ENCRYPT_PUBLIC_LEN, TripletPublic};
-use qos_nested_shamir::{DIGEST_BYTES, Holder, Node, Path, Point, Tree};
+use qos_nested_shamir::{
+	DIGEST_BYTES, Holder, MAX_DEPTH, Node, Path, Point, Tree,
+};
 use sha3::{Digest, Sha3_384};
 
 use crate::protocol::{
@@ -38,13 +40,15 @@ pub const HOLDER_SIGNING_KEY_DOMAIN: &[u8] = b"qos/share-holder/signing-key/v1";
 
 /// A threshold group of a genesis tree: one child of its parent, satisfied once
 /// `threshold` of its own members and groups are. Members carry their full keys.
+///
+/// Borsh decoding refuses groups nested more than [`MAX_DEPTH`] deep, so a decoder's recursion is
+/// bounded whatever the bytes say.
 #[derive(
 	PartialEq,
 	Eq,
 	Debug,
 	Clone,
 	borsh::BorshSerialize,
-	borsh::BorshDeserialize,
 	serde::Serialize,
 	serde::Deserialize,
 )]
@@ -61,6 +65,47 @@ pub struct ShareGroup {
 	/// Subgroups, each holding one share of this group's secret.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub groups: Vec<ShareGroup>,
+}
+
+impl borsh::BorshDeserialize for ShareGroup {
+	fn deserialize_reader<R: borsh::io::Read>(
+		reader: &mut R,
+	) -> borsh::io::Result<Self> {
+		Self::deserialize_nested(reader, 1)
+	}
+}
+
+impl ShareGroup {
+	/// Decodes a group that sits `nesting` groups below the top of its tree, the encoding
+	/// `BorshSerialize` writes: alias, threshold, members, then the groups as a `u32` count and
+	/// each group.
+	///
+	/// A derived decoder recurses once per level of `groups` on a stack frame sized by the
+	/// sender, so bytes that nest groups ten thousand deep overflow the stack of whoever reads
+	/// them. No tree is deeper than [`MAX_DEPTH`], and the groups are pushed one at a time, so
+	/// neither the depth nor the count the bytes claim reserves anything.
+	fn deserialize_nested<R: borsh::io::Read>(
+		reader: &mut R,
+		nesting: usize,
+	) -> borsh::io::Result<Self> {
+		use borsh::BorshDeserialize as _;
+
+		if nesting > MAX_DEPTH {
+			return Err(borsh::io::Error::new(
+				borsh::io::ErrorKind::InvalidData,
+				format!("share groups nest deeper than {MAX_DEPTH}"),
+			));
+		}
+		let alias = String::deserialize_reader(reader)?;
+		let threshold = u32::deserialize_reader(reader)?;
+		let members = Vec::<QuorumMember>::deserialize_reader(reader)?;
+		let group_count = u32::deserialize_reader(reader)?;
+		let mut groups = Vec::new();
+		for _ in 0..group_count {
+			groups.push(Self::deserialize_nested(reader, nesting + 1)?);
+		}
+		Ok(Self { alias, threshold, members, groups })
+	}
 }
 
 /// A key as a manifest names it: the digests of its two halves, as [`member_digests`] computes
@@ -549,7 +594,7 @@ fn normalised_groups(groups: &[ShareHolderGroup]) -> Vec<ShareHolderGroup> {
 }
 
 #[cfg(test)]
-mod test {
+pub(in crate::protocol) mod test {
 	use qos_hybrid::TripletKey;
 
 	use super::*;
@@ -749,5 +794,66 @@ mod test {
 		));
 
 		two_organisations().validate().unwrap();
+	}
+
+	/// The Borsh bytes of `nesting` groups, each one the only child of the group before it.
+	pub(in crate::protocol) fn nested_group_bytes(nesting: usize) -> Vec<u8> {
+		let mut bytes = Vec::new();
+		for level in 1..=nesting {
+			let children = u32::from(level < nesting);
+			for field in [0u32, 1, 0, children] {
+				bytes.extend_from_slice(&field.to_le_bytes());
+			}
+		}
+		bytes
+	}
+
+	#[test]
+	fn borsh_round_trips_a_nested_set() {
+		let (_, people) = manifest_tree();
+		let set = GenesisSet {
+			threshold: 2,
+			members: vec![people[0].clone()],
+			groups: vec![ShareGroup {
+				alias: "external".to_string(),
+				threshold: 1,
+				members: vec![people[1].clone()],
+				groups: vec![group("ext1", 1, people[2..4].to_vec())],
+			}],
+		};
+		let bytes = borsh::to_vec(&set).unwrap();
+		assert_eq!(borsh::from_slice::<GenesisSet>(&bytes).unwrap(), set);
+	}
+
+	#[test]
+	fn borsh_refuses_groups_nested_past_the_depth_limit() {
+		let deepest = borsh::from_slice::<ShareGroup>(&nested_group_bytes(
+			MAX_DEPTH,
+		))
+		.expect("groups nested to the depth limit decode");
+		let mut levels = 1;
+		let mut group = &deepest;
+		while let Some(child) = group.groups.first() {
+			levels += 1;
+			group = child;
+		}
+		assert_eq!(levels, MAX_DEPTH);
+
+		for nesting in [MAX_DEPTH + 1, 10_000] {
+			assert!(
+				borsh::from_slice::<ShareGroup>(&nested_group_bytes(nesting))
+					.is_err(),
+				"{nesting} nested groups must be refused, not decoded"
+			);
+		}
+	}
+
+	#[test]
+	fn borsh_does_not_reserve_the_group_count_the_bytes_claim() {
+		let mut bytes = Vec::new();
+		for field in [0u32, 1, 0, u32::MAX] {
+			bytes.extend_from_slice(&field.to_le_bytes());
+		}
+		assert!(borsh::from_slice::<ShareGroup>(&bytes).is_err());
 	}
 }

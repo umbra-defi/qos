@@ -852,4 +852,28 @@ mod test {
 		let encoded = msg.to_borsh_wire().unwrap();
 		assert_eq!(encoded.first().copied(), Some(3));
 	}
+
+	#[test]
+	fn a_borsh_genesis_request_nested_ten_thousand_deep_is_refused() {
+		use crate::protocol::services::boot::share_tree::test::nested_group_bytes;
+
+		let flat = borsh::to_vec(&ProtocolMsg::BootGenesisRequest {
+			set: GenesisSet { members: vec![], threshold: 2, groups: vec![] },
+			dr_key: None,
+		})
+		.unwrap();
+		// tag, member count, threshold, group count, then the absent DR key
+		assert_eq!(flat.len(), 1 + 4 + 4 + 4 + 1);
+
+		let mut nested = flat[..9].to_vec();
+		nested.extend_from_slice(&1u32.to_le_bytes());
+		nested.extend_from_slice(&nested_group_bytes(10_000));
+		nested.push(0);
+
+		assert_eq!(
+			ProtocolMsg::from_wire(&nested).unwrap_err(),
+			ProtocolError::ProtocolMsgDeserialization,
+			"a decoder that recursed per level would have overflowed the stack"
+		);
+	}
 }
