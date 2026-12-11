@@ -166,8 +166,11 @@ pub(in crate::protocol) fn mint_app_key(
 		)
 		.map_err(|_| ProtocolError::AppKeyMintOrderInvalid)?;
 
+	// Generate before taking the quorum key the boot holds, so a failure here
+	// leaves the boot able to take the next order.
+	let app_key = PairKey::generate()?;
 	let quorum_pair = take_quorum_key(state, manifest.no_quorum_key())?;
-	finish(state, quorum_pair.as_ref(), Some(&PairKey::generate()?))
+	finish(state, quorum_pair.as_ref(), Some(&app_key))
 }
 
 /// Install the app key an attested enclave of this manifest sealed to this
@@ -190,16 +193,20 @@ pub(in crate::protocol) fn inject_app_key(
 }
 
 /// The quorum key held waiting for the app key, or none for a manifest that
-/// boots without one.
+/// boots without one. A boot that should hold one and does not cannot finish,
+/// so it is marked spent.
 fn take_quorum_key(
 	state: &mut ProtocolState,
 	no_quorum_key: bool,
 ) -> Result<Option<TripletKey>, ProtocolError> {
 	if no_quorum_key {
-		Ok(None)
-	} else {
-		state.take_pending_quorum_key().map(Some)
+		return Ok(None);
 	}
+	let taken = state.take_pending_quorum_key();
+	if taken.is_err() {
+		state.mark_boot_spent();
+	}
+	taken.map(Some)
 }
 
 /// Seal this enclave's app key to a boot of the same manifest that is waiting
@@ -318,7 +325,24 @@ fn receive_app_key(
 /// Rotate to the live ephemeral key, then write the app key, if any, and the
 /// quorum key, if any. The last file written starts the pivot (see
 /// `reaper.rs`).
+///
+/// The steps are not atomic and none can be redone: the live ephemeral key is
+/// taken once and the setup key is gone after the rotation. A failure
+/// therefore marks the boot spent, so its route ends unrecoverable instead of
+/// leaving a boot that waits for a request it can no longer serve.
 fn finish(
+	state: &mut ProtocolState,
+	quorum_pair: Option<&TripletKey>,
+	app_key: Option<&PairKey>,
+) -> Result<(), ProtocolError> {
+	let written = write_keys(state, quorum_pair, app_key);
+	if written.is_err() {
+		state.mark_boot_spent();
+	}
+	written
+}
+
+fn write_keys(
 	state: &mut ProtocolState,
 	quorum_pair: Option<&TripletKey>,
 	app_key: Option<&PairKey>,
@@ -1136,5 +1160,155 @@ pub(super) mod test {
 				ProtocolError::NoQuorumKeyToForward
 			)
 		);
+	}
+
+	#[test]
+	fn a_refused_boot_instruction_leaves_the_enclave_waiting_for_one() {
+		let args = get_test_args();
+		let envelope = no_quorum_key_envelope(&args, None, 2);
+		let mut waiting = unbooted("refused_boot");
+
+		assert!(matches!(
+			boot(&mut waiting, &envelope, b"not the pivot the manifest names"),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::InvalidPivotHash { .. }
+			))
+		));
+		let VersionedManifestEnvelope::V2(mut unapproved) = envelope.clone()
+		else {
+			unreachable!("no_quorum_key_envelope builds a v2 envelope")
+		};
+		unapproved.manifest_set_approvals.clear();
+		assert!(
+			boot(
+				&mut waiting,
+				&VersionedManifestEnvelope::V2(unapproved),
+				&args.pivot
+			)
+			.is_err()
+		);
+
+		assert_eq!(
+			waiting.state.get_phase(),
+			ProtocolPhase::WaitingForBootInstruction,
+			"a boot instruction anyone can post must not spend the boot"
+		);
+		assert!(!waiting.state.handles.manifest_envelope_exists());
+
+		boot(&mut waiting, &envelope, &args.pivot).unwrap();
+		assert_eq!(
+			waiting.state.get_phase(),
+			ProtocolPhase::BootedWithoutQuorumKey
+		);
+	}
+
+	#[test]
+	fn a_boot_that_fails_once_the_pcrs_are_locked_is_unrecoverable() {
+		let args = get_test_args();
+		let envelope = no_quorum_key_envelope(&args, None, 2);
+		let mut spent = unbooted("spent_boot");
+		// A pivot is already in place, which the boot finds only after it has
+		// extended and locked the PCRs and written the ephemeral key.
+		std::fs::write(&*spent._files[4], b"left by an earlier boot").unwrap();
+
+		assert_eq!(
+			boot(&mut spent, &envelope, &args.pivot),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::CannotModifyPostPivotStatic
+			))
+		);
+		assert_eq!(
+			spent.state.get_phase(),
+			ProtocolPhase::UnrecoverableError,
+			"the PCRs lock once, so this boot cannot be tried again"
+		);
+		assert_eq!(
+			boot(&mut spent, &envelope, &args.pivot),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::NoMatchingRoute(
+					ProtocolPhase::UnrecoverableError
+				)
+			))
+		);
+	}
+
+	#[test]
+	fn a_refused_forwarded_key_leaves_the_boot_waiting_for_the_right_one() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let EncryptedQuorumKey {
+			encrypted_quorum_key,
+			signature,
+			encrypted_app_key,
+			app_key_attestation_doc,
+		} = forward(
+			"refused_key",
+			&args,
+			&v2_envelope(&args, Some(&minter), 1),
+			&envelope,
+			None,
+		);
+		let mut receiver = enclave(
+			"refused_key_receiver",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		receiver.state = ProtocolState::new(
+			Box::new(MockNsm::new()),
+			receiver.state.handles.clone(),
+			Some(ProtocolPhase::WaitingForForwardedKey),
+		);
+		receiver
+			.state
+			.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
+
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key: vec![1, 2, 3],
+					signature: vec![4; 8],
+					encrypted_app_key: None,
+					app_key_attestation_doc: None,
+				}
+			),
+			ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::InvalidEncryptedQuorumKeySignature
+			)
+		);
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key: encrypted_quorum_key.clone(),
+					signature: signature.clone(),
+					encrypted_app_key: Some(vec![5; 16]),
+					app_key_attestation_doc: None,
+				}
+			),
+			ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::AppKeyTransferIncomplete
+			)
+		);
+		assert_eq!(
+			receiver.state.get_phase(),
+			ProtocolPhase::WaitingForForwardedKey,
+			"a key anyone can post must not spend the boot"
+		);
+		assert!(!receiver.state.handles.quorum_key_exists());
+
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key,
+					signature,
+					encrypted_app_key,
+					app_key_attestation_doc,
+				}
+			),
+			ProtocolMsg::InjectKeyResponse { awaiting_app_key: true }
+		);
+		assert_eq!(receiver.state.get_phase(), ProtocolPhase::WaitingForAppKey);
 	}
 }

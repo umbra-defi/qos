@@ -783,30 +783,22 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 		setup_ephemeral_key.public_key().to_bytes();
 	let setup_ephemeral_binding =
 		setup_ephemeral_key.public_key().attestation_binding();
-	let live_ephemeral_binding =
-		live_ephemeral_key.public_key().attestation_binding();
 	let manifest_hash = manifest_envelope.manifest_hash().to_vec();
 
-	// 3. Finalize PCR state before publishing boot files.
-	attestation::lock_manifest_commitment_pcr_bank(
-		&*state.attestor,
-		&manifest_hash,
-		&setup_ephemeral_binding,
-		&live_ephemeral_binding,
-	)?;
-
-	// A boot with nothing to deliver, no quorum key and no app key, starts on
-	// the live key: the manifest file, written last, is what lets it pivot.
-	if manifest_envelope.no_quorum_key()
-		&& manifest_envelope.app_key_minter().is_none()
-	{
-		state.handles.put_ephemeral_key(&live_ephemeral_key)?;
-	} else {
-		state.set_pending_live_ephemeral_key(live_ephemeral_key);
-		state.handles.put_ephemeral_key(&setup_ephemeral_key)?;
+	// 3. Finalize PCR state, then publish the boot files. Everything before
+	// this refused the request without changing the enclave. The PCRs extend
+	// and lock once, so a failure from here on spends the boot.
+	let written = lock_pcrs_and_write_boot_files(
+		state,
+		manifest_envelope,
+		pivot,
+		setup_ephemeral_key,
+		live_ephemeral_key,
+	);
+	if written.is_err() {
+		state.mark_boot_spent();
 	}
-	state.handles.put_pivot(pivot)?;
-	state.handles.put_manifest_envelope(manifest_envelope)?;
+	written?;
 
 	// 4. Make an attestation request, placing the manifest hash in the
 	// `user_data` field and the Ephemeral Key's attestation binding in the
@@ -820,6 +812,37 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	// 5. Return the NSM Response containing COSE Sign1 encoded attestation
 	// document, and the full Ephemeral Key it binds.
 	Ok((nsm_response, setup_ephemeral_public_key))
+}
+
+/// Extend and lock the manifest commitment PCRs to `manifest_envelope` and the
+/// two ephemeral keys, then write the ephemeral key, the pivot and, last, the
+/// manifest envelope.
+fn lock_pcrs_and_write_boot_files(
+	state: &mut ProtocolState,
+	manifest_envelope: &VersionedManifestEnvelope,
+	pivot: &[u8],
+	setup_ephemeral_key: PairKey,
+	live_ephemeral_key: PairKey,
+) -> Result<(), ProtocolError> {
+	attestation::lock_manifest_commitment_pcr_bank(
+		&*state.attestor,
+		manifest_envelope.manifest_hash().as_ref(),
+		&setup_ephemeral_key.public_key().attestation_binding(),
+		&live_ephemeral_key.public_key().attestation_binding(),
+	)?;
+
+	// A boot with nothing to deliver, no quorum key and no app key, starts on
+	// the live key: the manifest file, written last, is what lets it pivot.
+	if manifest_envelope.no_quorum_key()
+		&& manifest_envelope.app_key_minter().is_none()
+	{
+		state.handles.put_ephemeral_key(&live_ephemeral_key)?;
+	} else {
+		state.set_pending_live_ephemeral_key(live_ephemeral_key);
+		state.handles.put_ephemeral_key(&setup_ephemeral_key)?;
+	}
+	state.handles.put_pivot(pivot)?;
+	state.handles.put_manifest_envelope(manifest_envelope)
 }
 
 pub(in crate::protocol) fn boot_standard(
