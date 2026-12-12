@@ -109,6 +109,7 @@ pub(crate) mod slh_dsa_shake_256s {
 pub(crate) mod p521_scalar {
     use p521::NonZeroScalar;
     use p521::elliptic_curve::PrimeField;
+    use zeroize::Zeroize;
 
     use crate::hash::kmac256;
 
@@ -134,7 +135,8 @@ pub(crate) mod p521_scalar {
             let scalar = p521::Scalar::from_repr(representation)
                 .into_option()
                 .and_then(|scalar| NonZeroScalar::new(scalar).into_option());
-            candidate.fill(0);
+            candidate.zeroize();
+            representation.as_mut_slice().zeroize();
             if let Some(scalar) = scalar {
                 return scalar;
             }
@@ -148,6 +150,7 @@ pub(crate) mod ecdsa_p521 {
     use p521::elliptic_curve::PrimeField;
     use p521::elliptic_curve::sec1::ToEncodedPoint;
     use p521::{FieldBytes, NistP521, NonZeroScalar, ProjectivePoint, PublicKey};
+    use zeroize::Zeroize;
 
     use super::p521_scalar::{SCALAR_BYTES, sample};
 
@@ -169,7 +172,6 @@ pub(crate) mod ecdsa_p521 {
 
     impl Drop for Key {
         fn drop(&mut self) {
-            use zeroize::Zeroize;
             self.0.zeroize();
         }
     }
@@ -195,12 +197,15 @@ pub(crate) mod ecdsa_p521 {
 
     /// Signs deterministically with a nonce sampled from KMAC256 keyed by the private scalar over
     /// `z`, and returns the low-`s` form, so each key and message have exactly one signature.
+    /// The scalar's encoding and the nonce are zeroed before it returns.
     pub(crate) fn sign(key: &Key, bound: &[u8]) -> Option<Vec<u8>> {
         let z = digest(bound)?;
         let mut secret = key.0.to_repr();
-        let nonce = sample(&secret, &z, NONCE_CUSTOMIZATION);
-        secret.iter_mut().for_each(|byte| *byte = 0);
-        let (signature, _) = sign_prehashed::<NistP521, _>(key.0.as_ref(), *nonce, &z).ok()?;
+        let mut nonce = sample(&secret, &z, NONCE_CUSTOMIZATION);
+        secret.as_mut_slice().zeroize();
+        let signed = sign_prehashed::<NistP521, _>(key.0.as_ref(), *nonce, &z);
+        nonce.zeroize();
+        let (signature, _) = signed.ok()?;
         let signature = signature.normalize_s().unwrap_or(signature);
         Some(signature.to_bytes().to_vec())
     }

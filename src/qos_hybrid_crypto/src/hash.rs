@@ -3,6 +3,7 @@
 
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 use sha3::{CShake256, CShake256Core, Digest, Keccak512};
+use zeroize::Zeroizing;
 
 /// Length of a [`keccak512_fields`] digest.
 pub const KECCAK512_BYTES: usize = 64;
@@ -33,18 +34,24 @@ fn significant_bytes(value: u64) -> Vec<u8> {
     value.to_be_bytes()[leading..].to_vec()
 }
 
-fn encode_string(bytes: &[u8]) -> Vec<u8> {
-    let mut encoded = left_encode((bytes.len() as u64) * 8);
+/// Allocated once at its final size, so a key it carries is never left behind in a buffer a
+/// reallocation abandoned.
+fn encode_string(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    let prefix = left_encode((bytes.len() as u64) * 8);
+    let mut encoded = Zeroizing::new(Vec::with_capacity(prefix.len() + bytes.len()));
+    encoded.extend_from_slice(&prefix);
     encoded.extend_from_slice(bytes);
     encoded
 }
 
-fn bytepad(input: &[u8], rate: usize) -> Vec<u8> {
-    let mut padded = left_encode(rate as u64);
+/// Allocated once at its final size, as [`encode_string`] is.
+fn bytepad(input: &[u8], rate: usize) -> Zeroizing<Vec<u8>> {
+    let prefix = left_encode(rate as u64);
+    let length = (prefix.len() + input.len()).next_multiple_of(rate);
+    let mut padded = Zeroizing::new(Vec::with_capacity(length));
+    padded.extend_from_slice(&prefix);
     padded.extend_from_slice(input);
-    while !padded.len().is_multiple_of(rate) {
-        padded.push(0);
-    }
+    padded.resize(length, 0);
     padded
 }
 
@@ -129,8 +136,8 @@ mod tests {
 
     #[test]
     fn encode_string_prefixes_the_bit_length() {
-        assert_eq!(encode_string(b""), vec![0x01, 0x00]);
-        assert_eq!(encode_string(b"A"), vec![0x01, 0x08, b'A']);
+        assert_eq!(*encode_string(b""), vec![0x01, 0x00]);
+        assert_eq!(*encode_string(b"A"), vec![0x01, 0x08, b'A']);
     }
 
     #[test]
