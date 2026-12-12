@@ -801,7 +801,7 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 		state,
 		manifest_envelope,
 		pivot,
-		setup_ephemeral_key,
+		&setup_ephemeral_key,
 		live_ephemeral_key,
 	);
 	if written.is_err() {
@@ -830,7 +830,7 @@ fn lock_pcrs_and_write_boot_files(
 	state: &mut ProtocolState,
 	manifest_envelope: &VersionedManifestEnvelope,
 	pivot: &[u8],
-	setup_ephemeral_key: PairKey,
+	setup_ephemeral_key: &PairKey,
 	live_ephemeral_key: PairKey,
 ) -> Result<(), ProtocolError> {
 	attestation::lock_manifest_commitment_pcr_bank(
@@ -848,7 +848,7 @@ fn lock_pcrs_and_write_boot_files(
 		state.handles.put_ephemeral_key(&live_ephemeral_key)?;
 	} else {
 		state.set_pending_live_ephemeral_key(live_ephemeral_key);
-		state.handles.put_ephemeral_key(&setup_ephemeral_key)?;
+		state.handles.put_ephemeral_key(setup_ephemeral_key)?;
 	}
 	state.handles.put_pivot(pivot)?;
 	state.handles.put_manifest_envelope(manifest_envelope)

@@ -550,7 +550,7 @@ pub(super) mod test {
 	/// An enclave's files and state, removed on drop.
 	struct Enclave {
 		state: ProtocolState,
-		_files: Vec<PathWrapper<String>>,
+		files: Vec<PathWrapper<String>>,
 	}
 
 	/// An enclave running `envelope` with ephemeral key `eph_pair`, holding
@@ -588,7 +588,7 @@ pub(super) mod test {
 		}
 		let mut state = ProtocolState::new(Box::new(nsm), handles, None);
 		state.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
-		Enclave { state, _files: files }
+		Enclave { state, files }
 	}
 
 	/// Forward the quorum key, and the app key when the manifests match, from
@@ -1171,7 +1171,7 @@ pub(super) mod test {
 			files[4].display().to_string(),
 		);
 		let state = ProtocolState::new(Box::new(MockNsm::new()), handles, None);
-		Enclave { state, _files: files }
+		Enclave { state, files }
 	}
 
 	/// Boot `envelope` on `enclave`, returning the setup ephemeral key the
@@ -1381,7 +1381,7 @@ pub(super) mod test {
 		let mut spent = unbooted("spent_boot");
 		// A pivot is already in place, which the boot finds only after it has
 		// extended and locked the PCRs and written the ephemeral key.
-		std::fs::write(&*spent._files[4], b"left by an earlier boot").unwrap();
+		std::fs::write(&*spent.files[4], b"left by an earlier boot").unwrap();
 
 		assert_eq!(
 			boot(&mut spent, &envelope, &args.pivot),

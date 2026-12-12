@@ -1149,11 +1149,10 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 		drop(prompter);
 	}
 
+	let manifest_hash = manifest.manifest_hash();
 	let approval = Approval {
-		signature: pair.sign_for(
-			SigningPurpose::ManifestApproval,
-			&manifest.manifest_hash(),
-		)?,
+		signature: pair
+			.sign_for(SigningPurpose::ManifestApproval, &manifest_hash)?,
 		member: QuorumMember {
 			pub_key: pair.public_key_bytes()?,
 			alias: alias.clone(),
