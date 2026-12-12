@@ -539,7 +539,11 @@ impl VersionedManifestEnvelope {
 				&approval.member.pub_key,
 			)?;
 			let is_valid_signature = member_pub_key
-				.verify(&manifest_hash, &approval.signature)
+				.verify_for(
+					qos_hybrid::SigningPurpose::ManifestApproval,
+					&manifest_hash,
+					&approval.signature,
+				)
 				.is_ok();
 			if !is_valid_signature {
 				return Err(ProtocolError::InvalidManifestApproval(
@@ -614,7 +618,7 @@ impl VersionedManifestEnvelope {
 
 #[cfg(test)]
 mod tests {
-	use qos_hybrid::TripletKey;
+	use qos_hybrid::{SigningPurpose, TripletKey};
 
 	use super::*;
 	use crate::protocol::{
@@ -938,7 +942,9 @@ mod tests {
 		let envelope = ManifestEnvelopeV2 {
 			manifest,
 			manifest_set_approvals: vec![Approval {
-				signature: pair.sign(&manifest_hash).unwrap(),
+				signature: pair
+					.sign_for(SigningPurpose::ManifestApproval, &manifest_hash)
+					.unwrap(),
 				member,
 			}],
 			share_set_approvals: vec![],
@@ -973,7 +979,9 @@ mod tests {
 			.unwrap();
 
 		let manifest_hash = canonical_json_hash(&manifest);
-		let signature = pair.sign(&manifest_hash).unwrap();
+		let signature = pair
+			.sign_for(SigningPurpose::ManifestApproval, &manifest_hash)
+			.unwrap();
 		let envelope = VersionedManifestEnvelope::V2(ManifestEnvelopeV2 {
 			manifest,
 			manifest_set_approvals: vec![
@@ -1026,7 +1034,12 @@ mod tests {
 				manifest_set_approvals: signers
 					.iter()
 					.map(|i| Approval {
-						signature: pairs[*i].sign(&manifest_hash).unwrap(),
+						signature: pairs[*i]
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&manifest_hash,
+							)
+							.unwrap(),
 						member: members[*i].clone(),
 					})
 					.collect(),

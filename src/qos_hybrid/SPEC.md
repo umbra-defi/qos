@@ -84,8 +84,14 @@ it.
 ## 3. Signing
 
 ```text
-SIGN(message)           = SigningKey<S>::sign(domain = "qos_hybrid/v2/signature", message)
-VERIFY(message, sig)    = VerifyingKey<S>::verify(domain = "qos_hybrid/v2/signature", message, sig)
+SIGN(purpose, message)        = SigningKey<S>::sign(domain = DOMAIN(purpose), message)
+VERIFY(purpose, message, sig) = VerifyingKey<S>::verify(domain = DOMAIN(purpose), message, sig)
+
+DOMAIN(Message)          = "qos_hybrid/v2/signature"
+DOMAIN(ManifestApproval) = "qos_hybrid/v2/signature/manifest-approval"
+DOMAIN(ShareSetApproval) = "qos_hybrid/v2/signature/share-set-approval"
+DOMAIN(AppKeyMintOrder)  = "qos_hybrid/v2/signature/app-key-mint-order"
+DOMAIN(QuorumKeyForward) = "qos_hybrid/v2/signature/quorum-key-forward"
 
 Pair signature    = ml_dsa_87 (4627) || ecdsa_p521 (132)                       = 4759
 Triplet signature = ml_dsa_87 (4627) || slh_dsa_shake_256s (29792)
@@ -97,6 +103,13 @@ suite's customization, the scheme's name, the domain, the whole verifying key
 and the message, so no member verifies on its own, under another scheme or
 another key. A signature of the wrong length is refused before any member is
 checked.
+
+Each protocol statement signs under its own purpose's domain, so a signature
+made for one purpose verifies for no other, whatever bytes it covers. `sign`
+and `verify` use `Message`, the purpose of anything a caller hands a key to
+sign: the raw `hybrid-sign` and `yubikey-sign` commands, the genesis test
+message and application payloads. None of those can become a manifest
+approval, a share set approval, a mint order or a forwarded quorum key.
 
 ## 4. Public key encryption
 

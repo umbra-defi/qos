@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt};
 
 use qos_crypto::sha_256;
-use qos_hybrid::{PairKey, TripletPublic};
+use qos_hybrid::{PairKey, SigningPurpose, TripletPublic};
 use qos_nsm::types::NsmResponse;
 
 use crate::protocol::{
@@ -602,11 +602,16 @@ impl fmt::Debug for Approval {
 }
 
 impl Approval {
-	/// Verify that the approval is a valid a signature for the given `msg`.
-	pub(crate) fn verify(&self, msg: &[u8]) -> Result<(), ProtocolError> {
+	/// Verify that the approval is the member's signature, made for
+	/// `purpose`, over `msg`.
+	pub(crate) fn verify(
+		&self,
+		purpose: SigningPurpose,
+		msg: &[u8],
+	) -> Result<(), ProtocolError> {
 		let pub_key = TripletPublic::from_bytes(&self.member.pub_key)?;
 
-		if pub_key.verify(msg, &self.signature).is_ok() {
+		if pub_key.verify_for(purpose, msg, &self.signature).is_ok() {
 			Ok(())
 		} else {
 			Err(ProtocolError::CouldNotVerifyApproval)
@@ -682,7 +687,11 @@ impl ManifestEnvelope {
 
 			// Ensure that this is a valid signature from the member
 			let is_valid_signature = member_pub_key
-				.verify(&manifest_hash, &approval.signature)
+				.verify_for(
+					SigningPurpose::ManifestApproval,
+					&manifest_hash,
+					&approval.signature,
+				)
 				.is_ok();
 			if !is_valid_signature {
 				return Err(ProtocolError::InvalidManifestApproval(
@@ -858,7 +867,7 @@ pub(in crate::protocol) fn boot_standard(
 mod test {
 	use std::path::Path;
 
-	use qos_hybrid::TripletKey;
+	use qos_hybrid::{SigningPurpose, TripletKey};
 
 	use qos_nsm::{
 		NsmProvider,
@@ -1148,7 +1157,12 @@ mod test {
 			let approvals = members
 				.into_iter()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member,
 				})
 				.collect();
@@ -1202,7 +1216,12 @@ mod test {
 			let approvals = members
 				.into_iter()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member,
 				})
 				.collect();
@@ -1255,7 +1274,12 @@ mod test {
 				[0usize..manifest.manifest_set.threshold as usize - 1]
 				.iter()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member: member.clone(),
 				})
 				.collect();
@@ -1349,7 +1373,12 @@ mod test {
 			let mut approvals: Vec<_> = members
 				.into_iter()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member,
 				})
 				.collect();
@@ -1401,7 +1430,12 @@ mod test {
 			let mut approvals: Vec<_> = members
 				.into_iter()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member,
 				})
 				.collect();
@@ -1411,7 +1445,12 @@ mod test {
 			let approval = approvals.get_mut(0).unwrap();
 			let pair = TripletKey::generate().unwrap();
 			approval.member.pub_key = pair.public_key().to_bytes();
-			approval.signature = pair.sign(&manifest.qos_hash()).unwrap();
+			approval.signature = pair
+				.sign_for(
+					SigningPurpose::ManifestApproval,
+					&manifest.qos_hash(),
+				)
+				.unwrap();
 
 			ManifestEnvelope {
 				manifest,
@@ -1462,7 +1501,12 @@ mod test {
 				.iter()
 				.cloned()
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_hash).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_hash,
+						)
+						.unwrap(),
 					member,
 				})
 				.collect();
@@ -1567,7 +1611,9 @@ mod test {
 		};
 
 		let manifest_hash = manifest.qos_hash();
-		let signature = pair.sign(&manifest_hash).unwrap();
+		let signature = pair
+			.sign_for(SigningPurpose::ManifestApproval, &manifest_hash)
+			.unwrap();
 
 		let manifest_envelope = ManifestEnvelope {
 			manifest,

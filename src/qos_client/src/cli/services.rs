@@ -29,7 +29,9 @@ use qos_core::protocol::{
 	},
 };
 use qos_crypto::{sha_256, sha_384, sha_512};
-use qos_hybrid::{HybridError, PairKey, PairPublic, TripletKey, TripletPublic};
+use qos_hybrid::{
+	HybridError, PairKey, PairPublic, SigningPurpose, TripletKey, TripletPublic,
+};
 use qos_nsm::{
 	nitro::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
@@ -339,13 +341,26 @@ impl PairOrYubi {
 		}
 	}
 
-	/// Sign the payload.
+	/// Sign the payload as a [`SigningPurpose::Message`].
 	///
 	/// # Errors
 	///
 	/// Returns [`Error`] if signing fails.
 	pub fn sign(&mut self, data: &[u8]) -> Result<Vec<u8>, Error> {
-		self.pair().sign(data).map_err(Into::into)
+		self.sign_for(SigningPurpose::Message, data)
+	}
+
+	/// Sign the payload for `purpose`.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error`] if signing fails.
+	pub fn sign_for(
+		&mut self,
+		purpose: SigningPurpose,
+		data: &[u8],
+	) -> Result<Vec<u8>, Error> {
+		self.pair().sign_for(purpose, data).map_err(Into::into)
 	}
 
 	/// Decrypt the payload.
@@ -1129,7 +1144,10 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 	}
 
 	let approval = Approval {
-		signature: pair.sign(&manifest.manifest_hash())?,
+		signature: pair.sign_for(
+			SigningPurpose::ManifestApproval,
+			&manifest.manifest_hash(),
+		)?,
 		member: QuorumMember {
 			pub_key: pair.public_key_bytes()?,
 			alias: alias.clone(),
@@ -1647,10 +1665,13 @@ pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 		&read_ephemeral_public_key(&attestation_doc_path)?,
 	)?;
 
-	let order = minter_pair.sign(&app_key_mint_order_message(
-		&manifest_envelope.manifest_hash(),
-		&ephemeral_key.attestation_binding(),
-	))?;
+	let order = minter_pair.sign_for(
+		SigningPurpose::AppKeyMintOrder,
+		&app_key_mint_order_message(
+			&manifest_envelope.manifest_hash(),
+			&ephemeral_key.attestation_binding(),
+		),
+	)?;
 	write_with_msg(
 		order_path.as_ref(),
 		format!(
@@ -2015,7 +2036,10 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 
 	let approval = serde_json::to_vec(&Approval {
 		signature: pair
-			.sign(&manifest_envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ShareSetApproval,
+				&manifest_envelope.manifest_hash(),
+			)
 			.expect("Failed to sign"),
 		member,
 	})
@@ -2484,7 +2508,10 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 			share_set_approvals: vec![],
 		});
 		let signature = quorum_pair
-			.sign(&envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ManifestApproval,
+				&envelope.manifest_hash(),
+			)
 			.expect("Failed to sign");
 		if let VersionedManifestEnvelope::V2(v2) = &mut envelope {
 			v2.manifest_set_approvals
@@ -2534,7 +2561,10 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	// is satisfied by it
 	let approval = Approval {
 		signature: quorum_pair
-			.sign(&manifest_envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ShareSetApproval,
+				&manifest_envelope.manifest_hash(),
+			)
 			.expect("Failed to sign"),
 		member,
 	};
@@ -2910,7 +2940,13 @@ fn find_approvals<P: AsRef<Path>>(
 			let pub_key = TripletPublic::from_bytes(&approval.member.pub_key)
 				.expect("Failed to interpret pub key");
 			assert!(
-				pub_key.verify(&manifest_hash, &approval.signature).is_ok(),
+				pub_key
+					.verify_for(
+						SigningPurpose::ManifestApproval,
+						&manifest_hash,
+						&approval.signature
+					)
+					.is_ok(),
 				"Approval signature could not be verified against manifest"
 			);
 
@@ -3231,7 +3267,7 @@ mod tests {
 			ShareSetV2, VersionedManifest, VersionedManifestEnvelope,
 		},
 	};
-	use qos_hybrid::{TripletKey, TripletPublic};
+	use qos_hybrid::{SigningPurpose, TripletKey, TripletPublic};
 	use qos_nsm::nitro::{AWS_ROOT_CERT_PEM, cert_from_pem};
 	use qos_test_primitives::PathWrapper;
 
@@ -3317,7 +3353,12 @@ mod tests {
 					members.iter(),
 				)
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_v1.qos_hash()).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_v1.qos_hash(),
+						)
+						.unwrap(),
 					member: member.clone(),
 				})
 				.collect(),
@@ -4068,7 +4109,9 @@ mod tests {
 						&manifest_set.members,
 					)
 					.map(|(pair, member)| Approval {
-						signature: pair.sign(&hash).unwrap(),
+						signature: pair
+							.sign_for(SigningPurpose::ManifestApproval, &hash)
+							.unwrap(),
 						member: member.clone(),
 					})
 					.collect(),

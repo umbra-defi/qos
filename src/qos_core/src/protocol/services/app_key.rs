@@ -19,7 +19,9 @@
 //! same way straight after its manifest is approved, and pivots once it holds
 //! the app key.
 
-use qos_hybrid::{PairKey, PairPublic, TripletKey, TripletPublic};
+use qos_hybrid::{
+	PairKey, PairPublic, SigningPurpose, TripletKey, TripletPublic,
+};
 use qos_nsm::{
 	nitro::ManifestAttestationInput,
 	types::{NsmRequest, NsmResponse},
@@ -157,7 +159,8 @@ pub(in crate::protocol) fn mint_app_key(
 	let setup_binding =
 		state.handles.get_ephemeral_key()?.public_key().attestation_binding();
 	minter
-		.verify(
+		.verify_for(
+			SigningPurpose::AppKeyMintOrder,
 			&app_key_mint_order_message(
 				&manifest.manifest_hash(),
 				&setup_binding,
@@ -362,7 +365,7 @@ fn write_keys(
 
 #[cfg(test)]
 pub(super) mod test {
-	use qos_hybrid::{PairKey, TripletKey};
+	use qos_hybrid::{PairKey, SigningPurpose, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -445,7 +448,9 @@ pub(super) mod test {
 		let manifest_set_approvals = args.members_with_keys[..2]
 			.iter()
 			.map(|(pair, member)| Approval {
-				signature: pair.sign(&hash).unwrap(),
+				signature: pair
+					.sign_for(SigningPurpose::ManifestApproval, &hash)
+					.unwrap(),
 				member: member.clone(),
 			})
 			.collect();
@@ -583,10 +588,13 @@ pub(super) mod test {
 		eph_pair: &PairKey,
 	) -> Vec<u8> {
 		minter
-			.sign(&app_key_mint_order_message(
-				&envelope.manifest_hash(),
-				&eph_pair.public_key().attestation_binding(),
-			))
+			.sign_for(
+				SigningPurpose::AppKeyMintOrder,
+				&app_key_mint_order_message(
+					&envelope.manifest_hash(),
+					&eph_pair.public_key().attestation_binding(),
+				),
+			)
 			.unwrap()
 	}
 

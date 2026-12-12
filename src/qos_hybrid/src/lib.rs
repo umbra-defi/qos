@@ -29,8 +29,20 @@ pub const SEALING_SEED_CUSTOMIZATION: &str = "qos_hybrid/v2/sealing-seed";
 pub const SIGNING_SEED_CUSTOMIZATION: &str = "qos_hybrid/v2/signing-seed/";
 /// KMAC256 customization the AES-256-GCM secret is derived under.
 pub const AES_GCM_256_CUSTOMIZATION: &str = "qos_hybrid/v2/aes-gcm-256";
-/// The domain every QOS signature is made under.
+/// The domain a caller's own message is signed under: [`SigningPurpose::Message`].
 pub const SIGNING_DOMAIN: &str = "qos_hybrid/v2/signature";
+/// The domain of [`SigningPurpose::ManifestApproval`].
+pub const MANIFEST_APPROVAL_DOMAIN: &str =
+	"qos_hybrid/v2/signature/manifest-approval";
+/// The domain of [`SigningPurpose::ShareSetApproval`].
+pub const SHARE_SET_APPROVAL_DOMAIN: &str =
+	"qos_hybrid/v2/signature/share-set-approval";
+/// The domain of [`SigningPurpose::AppKeyMintOrder`].
+pub const APP_KEY_MINT_ORDER_DOMAIN: &str =
+	"qos_hybrid/v2/signature/app-key-mint-order";
+/// The domain of [`SigningPurpose::QuorumKeyForward`].
+pub const QUORUM_KEY_FORWARD_DOMAIN: &str =
+	"qos_hybrid/v2/signature/quorum-key-forward";
 /// The domain every QOS public key encryption is sealed under.
 pub const SEALING_DOMAIN: &str = "qos_hybrid/v2/encryption";
 /// First field of [`TripletPublic::attestation_binding`].
@@ -60,6 +72,51 @@ pub const fn public_key_len<S: Scheme>() -> usize {
 #[must_use]
 pub const fn signature_len<S: Scheme>() -> usize {
 	S::SIGNATURE_BYTES
+}
+
+/// What a signature is for. Each purpose signs under its own domain, which
+/// every member of the scheme binds, so a signature made for one purpose is
+/// refused for every other whatever bytes it covers.
+///
+/// The QOS protocol's own statements each have a purpose. Anything else a key
+/// signs, an operator's payload or an application's message, is a
+/// [`Self::Message`], so no message handed to a key to sign can come back as a
+/// manifest approval, a holder's approval, a mint order or a forwarded key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SigningPurpose {
+	/// A message of the caller's own, under [`SIGNING_DOMAIN`].
+	Message,
+	/// A manifest set member's approval of a manifest, over its hash.
+	ManifestApproval,
+	/// A share set holder's approval of the boot it posts its shard to.
+	ShareSetApproval,
+	/// The app key minter's order to one boot to mint the app key.
+	AppKeyMintOrder,
+	/// The quorum key's signature over itself sealed to a new node.
+	QuorumKeyForward,
+}
+
+impl SigningPurpose {
+	/// Every purpose.
+	pub const ALL: [Self; 5] = [
+		Self::Message,
+		Self::ManifestApproval,
+		Self::ShareSetApproval,
+		Self::AppKeyMintOrder,
+		Self::QuorumKeyForward,
+	];
+
+	/// The domain signatures for this purpose are made under.
+	#[must_use]
+	pub const fn domain(self) -> &'static str {
+		match self {
+			Self::Message => SIGNING_DOMAIN,
+			Self::ManifestApproval => MANIFEST_APPROVAL_DOMAIN,
+			Self::ShareSetApproval => SHARE_SET_APPROVAL_DOMAIN,
+			Self::AppKeyMintOrder => APP_KEY_MINT_ORDER_DOMAIN,
+			Self::QuorumKeyForward => QUORUM_KEY_FORWARD_DOMAIN,
+		}
+	}
 }
 
 /// Errors for qos hybrid keys.
@@ -300,14 +357,29 @@ impl<S: Scheme> HybridPair<S> {
 		Ok(Zeroizing::new(plaintext.expose().to_vec()))
 	}
 
-	/// Sign `message` under [`SIGNING_DOMAIN`] with every member of `S`.
+	/// Sign `message` as a [`SigningPurpose::Message`] with every member of
+	/// `S`.
 	///
 	/// # Errors
 	///
 	/// Returns [`HybridError::SigningFailed`] if signing fails.
 	pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, HybridError> {
+		self.sign_for(SigningPurpose::Message, message)
+	}
+
+	/// Sign `message` for `purpose`, under its domain, with every member of
+	/// `S`.
+	///
+	/// # Errors
+	///
+	/// Returns [`HybridError::SigningFailed`] if signing fails.
+	pub fn sign_for(
+		&self,
+		purpose: SigningPurpose,
+		message: &[u8],
+	) -> Result<Vec<u8>, HybridError> {
 		self.signing
-			.sign(&domain(SIGNING_DOMAIN), message)
+			.sign(&domain(purpose.domain()), message)
 			.map(|signature| signature.as_bytes().to_vec())
 			.map_err(|_| HybridError::SigningFailed)
 	}
@@ -421,23 +493,40 @@ impl<S: Scheme> HybridPublic<S> {
 		Ok(sealed.to_bytes())
 	}
 
-	/// Verify a scheme `S` `signature` over `message` against this key: every
-	/// member must verify.
+	/// Verify a scheme `S` `signature` over `message`, a
+	/// [`SigningPurpose::Message`], against this key: every member must
+	/// verify.
+	///
+	/// # Errors
+	///
+	/// As [`Self::verify_for`].
+	pub fn verify(
+		&self,
+		message: &[u8],
+		signature: &[u8],
+	) -> Result<(), HybridError> {
+		self.verify_for(SigningPurpose::Message, message, signature)
+	}
+
+	/// Verify a scheme `S` `signature` made for `purpose` over `message`
+	/// against this key: every member must verify.
 	///
 	/// # Errors
 	///
 	/// Returns [`HybridError::FailedToDeserializeSignature`] if the signature
 	/// is not `S`'s length, and [`HybridError::FailedSignatureVerification`]
-	/// if it does not verify.
-	pub fn verify(
+	/// if it does not verify, as a signature made for another purpose does
+	/// not.
+	pub fn verify_for(
 		&self,
+		purpose: SigningPurpose,
 		message: &[u8],
 		signature: &[u8],
 	) -> Result<(), HybridError> {
 		let signature = Signature::<S>::from_bytes(signature)
 			.map_err(|_| HybridError::FailedToDeserializeSignature)?;
 		self.signing
-			.verify(&domain(SIGNING_DOMAIN), message, &signature)
+			.verify(&domain(purpose.domain()), message, &signature)
 			.map_err(|_| HybridError::FailedSignatureVerification)
 	}
 
@@ -609,6 +698,52 @@ mod test {
 	#[test]
 	fn triplet_signs_and_verifies() {
 		sign_and_verify::<Triplet>();
+	}
+
+	#[test]
+	fn a_signature_verifies_only_for_the_purpose_it_was_made_for() {
+		let message = b"the same bytes under every purpose";
+		let pair = PairKey::generate().unwrap();
+		let public = pair.public_key();
+		for made_for in SigningPurpose::ALL {
+			let signature = pair.sign_for(made_for, message).unwrap();
+			for checked_as in SigningPurpose::ALL {
+				assert_eq!(
+					public.verify_for(checked_as, message, &signature).is_ok(),
+					made_for == checked_as,
+					"made for {made_for:?}, checked as {checked_as:?}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn sign_and_verify_use_the_message_purpose() {
+		let pair = PairKey::generate().unwrap();
+		let public = pair.public_key();
+		let signature = pair.sign(b"message").unwrap();
+		assert!(
+			public
+				.verify_for(SigningPurpose::Message, b"message", &signature)
+				.is_ok()
+		);
+		let approval = pair
+			.sign_for(SigningPurpose::ManifestApproval, b"message")
+			.unwrap();
+		assert_eq!(
+			public.verify(b"message", &approval).unwrap_err(),
+			HybridError::FailedSignatureVerification
+		);
+	}
+
+	#[test]
+	fn every_purpose_has_its_own_domain() {
+		let domains: std::collections::BTreeSet<&str> = SigningPurpose::ALL
+			.iter()
+			.map(|purpose| purpose.domain())
+			.collect();
+		assert_eq!(domains.len(), SigningPurpose::ALL.len());
+		assert_eq!(SigningPurpose::Message.domain(), SIGNING_DOMAIN);
 	}
 
 	#[test]

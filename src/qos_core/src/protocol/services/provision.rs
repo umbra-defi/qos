@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use qos_hybrid::SigningPurpose;
 use qos_nested_shamir::{Path, Shard, point_hint};
 use zeroize::Zeroizing;
 
@@ -85,7 +86,7 @@ pub(in crate::protocol) fn provision(
 	};
 
 	// 1) the signature is valid, before touching anything the approver sent
-	approval.verify(&manifest_hash)?;
+	approval.verify(SigningPurpose::ShareSetApproval, &manifest_hash)?;
 	// 2) the approver's key is a holder of the tree that has not posted yet
 	let path = share_set
 		.locate(&approval.member)?
@@ -292,7 +293,9 @@ mod test {
 			.iter()
 			.map(|(member, pair)| Approval {
 				member: member.clone(),
-				signature: pair.sign(&hash).unwrap(),
+				signature: pair
+					.sign_for(SigningPurpose::ShareSetApproval, &hash)
+					.unwrap(),
 			})
 			.collect();
 		handles.put_manifest_envelope(manifest_envelope).unwrap();
@@ -425,8 +428,12 @@ mod test {
 			.get_manifest_envelope()
 			.unwrap()
 			.manifest_hash();
-		let approval =
-			Approval { member: stranger, signature: pair.sign(&hash).unwrap() };
+		let approval = Approval {
+			member: stranger,
+			signature: pair
+				.sign_for(SigningPurpose::ShareSetApproval, &hash)
+				.unwrap(),
+		};
 		let sealed = setup.seal(&setup.envelope.deal_id, 1);
 		assert_eq!(
 			provision(&sealed, approval, &mut setup.state),

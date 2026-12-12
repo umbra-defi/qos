@@ -827,10 +827,9 @@ pub(in crate::protocol) mod test {
 
 	#[test]
 	fn borsh_refuses_groups_nested_past_the_depth_limit() {
-		let deepest = borsh::from_slice::<ShareGroup>(&nested_group_bytes(
-			MAX_DEPTH,
-		))
-		.expect("groups nested to the depth limit decode");
+		let deepest =
+			borsh::from_slice::<ShareGroup>(&nested_group_bytes(MAX_DEPTH))
+				.expect("groups nested to the depth limit decode");
 		let mut levels = 1;
 		let mut group = &deepest;
 		while let Some(child) = group.groups.first() {

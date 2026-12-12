@@ -2,7 +2,7 @@
 
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use borsh::{BorshDeserialize, BorshSerialize};
-use qos_hybrid::{PairPublic, TripletKey, TripletPublic};
+use qos_hybrid::{PairPublic, SigningPurpose, TripletKey, TripletPublic};
 use qos_nsm::{nitro::attestation_doc_from_der, types::NsmResponse};
 use serde::{Deserialize, Serialize};
 
@@ -63,7 +63,11 @@ pub(in crate::protocol) fn inject_key(
 	let quorum_public =
 		TripletPublic::from_bytes(&manifest.namespace().quorum_key)?;
 	quorum_public
-		.verify(&encrypted_quorum_key, &signature)
+		.verify_for(
+			SigningPurpose::QuorumKeyForward,
+			&encrypted_quorum_key,
+			&signature,
+		)
 		.map_err(|_| ProtocolError::InvalidEncryptedQuorumKeySignature)?;
 
 	// 2. Decrypt the encrypted Quorum Key in the request with the Ephemeral
@@ -181,7 +185,8 @@ fn export_key_internal(
 	// Key to create the signature.
 	let encrypted_quorum_key =
 		eph_key.encrypt(&quorum_key.to_master_seed()[..])?;
-	let signature = quorum_key.sign(&encrypted_quorum_key)?;
+	let signature = quorum_key
+		.sign_for(SigningPurpose::QuorumKeyForward, &encrypted_quorum_key)?;
 
 	// 11. When the New Node boots this node's manifest and the manifest has an
 	// app key, also seal the app key to its Ephemeral Key, and attest the exact
@@ -361,7 +366,7 @@ pub(super) mod test {
 
 	use aws_nitro_enclaves_nsm_api::api::{AttestationDoc, Digest};
 	use qos_crypto::sha_256;
-	use qos_hybrid::{PairKey, TripletKey};
+	use qos_hybrid::{PairKey, SigningPurpose, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -463,7 +468,12 @@ pub(super) mod test {
 			.map(|i| {
 				let (pair, member) = &members_with_keys[i];
 				Approval {
-					signature: pair.sign(&manifest.qos_hash()).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest.qos_hash(),
+						)
+						.unwrap(),
 					member: member.clone(),
 				}
 			})
@@ -723,7 +733,10 @@ pub(super) mod test {
 			};
 			let non_member_approval = Approval {
 				signature: non_member_pair
-					.sign(&manifest_envelope.manifest.qos_hash())
+					.sign_for(
+						SigningPurpose::ManifestApproval,
+						&manifest_envelope.manifest.qos_hash(),
+					)
 					.unwrap(),
 				member: non_member,
 			};
@@ -1102,7 +1115,10 @@ pub(super) mod test {
 			};
 			let non_member_approval = Approval {
 				signature: non_member_pair
-					.sign(&manifest_envelope.manifest.qos_hash())
+					.sign_for(
+						SigningPurpose::ManifestApproval,
+						&manifest_envelope.manifest.qos_hash(),
+					)
 					.unwrap(),
 				member: non_member,
 			};
@@ -1143,7 +1159,12 @@ pub(super) mod test {
 				.map(|i| {
 					let (pair, member) = &members_with_keys[i];
 					Approval {
-						signature: pair.sign(&new_manifest_hash).unwrap(),
+						signature: pair
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&new_manifest_hash,
+							)
+							.unwrap(),
 						member: member.clone(),
 					}
 				})
@@ -1182,7 +1203,12 @@ pub(super) mod test {
 				.map(|i| {
 					let (pair, member) = &members_with_keys[i];
 					Approval {
-						signature: pair.sign(&new_manifest_hash).unwrap(),
+						signature: pair
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&new_manifest_hash,
+							)
+							.unwrap(),
 						member: member.clone(),
 					}
 				})
@@ -1221,7 +1247,12 @@ pub(super) mod test {
 				.map(|i| {
 					let (pair, member) = &members_with_keys[i];
 					Approval {
-						signature: pair.sign(&new_manifest_hash).unwrap(),
+						signature: pair
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&new_manifest_hash,
+							)
+							.unwrap(),
 						member: member.clone(),
 					}
 				})
@@ -1260,7 +1291,12 @@ pub(super) mod test {
 				.map(|i| {
 					let (pair, member) = &members_with_keys[i];
 					Approval {
-						signature: pair.sign(&new_manifest_hash).unwrap(),
+						signature: pair
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&new_manifest_hash,
+							)
+							.unwrap(),
 						member: member.clone(),
 					}
 				})
@@ -1293,7 +1329,10 @@ pub(super) mod test {
 					let (pair, member) = &members_with_keys[i];
 					Approval {
 						signature: pair
-							.sign(&new_manifest_envelope.manifest.qos_hash())
+							.sign_for(
+								SigningPurpose::ManifestApproval,
+								&new_manifest_envelope.manifest.qos_hash(),
+							)
 							.unwrap(),
 						member: member.clone(),
 					}
@@ -1452,7 +1491,11 @@ pub(super) mod test {
 			assert!(
 				quorum_pair
 					.public_key()
-					.verify(&encrypted_quorum_key, &signature)
+					.verify_for(
+						SigningPurpose::QuorumKeyForward,
+						&encrypted_quorum_key,
+						&signature
+					)
 					.is_ok()
 			);
 			// the quorum key was encrypted to the *attested* ephemeral key
@@ -1639,7 +1682,11 @@ pub(super) mod test {
 			assert!(
 				quorum_pair
 					.public_key()
-					.verify(&encrypted_quorum_key, &signature)
+					.verify_for(
+						SigningPurpose::QuorumKeyForward,
+						&encrypted_quorum_key,
+						&signature
+					)
 					.is_ok()
 			);
 
@@ -1682,7 +1729,12 @@ pub(super) mod test {
 				.public_key()
 				.encrypt(&quorum_pair.to_master_seed()[..])
 				.unwrap();
-			let signature = quorum_pair.sign(&encrypted_quorum_key).unwrap();
+			let signature = quorum_pair
+				.sign_for(
+					SigningPurpose::QuorumKeyForward,
+					&encrypted_quorum_key,
+				)
+				.unwrap();
 
 			let handles = Handles::new(
 				ephemeral_file.display().to_string(),
@@ -1756,7 +1808,12 @@ pub(super) mod test {
 				.public_key()
 				.encrypt(&wrong_key.to_master_seed()[..])
 				.unwrap();
-			let signature = quorum_pair.sign(&encrypted_quorum_key).unwrap();
+			let signature = quorum_pair
+				.sign_for(
+					SigningPurpose::QuorumKeyForward,
+					&encrypted_quorum_key,
+				)
+				.unwrap();
 
 			let handles = Handles::new(
 				ephemeral_file.display().to_string(),
@@ -1819,7 +1876,12 @@ pub(super) mod test {
 				.public_key()
 				.encrypt(&quorum_pair.to_master_seed()[..])
 				.unwrap();
-			let signature = wrong_key.sign(&encrypted_quorum_key).unwrap();
+			let signature = wrong_key
+				.sign_for(
+					SigningPurpose::QuorumKeyForward,
+					&encrypted_quorum_key,
+				)
+				.unwrap();
 
 			let handles = Handles::new(
 				ephemeral_file.display().to_string(),
@@ -1882,8 +1944,12 @@ pub(super) mod test {
 			invalid_master_seed.remove(0);
 			let invalid_encrypted_quorum_key =
 				eph_pair.public_key().encrypt(&invalid_master_seed).unwrap();
-			let signature =
-				quorum_pair.sign(&invalid_encrypted_quorum_key).unwrap();
+			let signature = quorum_pair
+				.sign_for(
+					SigningPurpose::QuorumKeyForward,
+					&invalid_encrypted_quorum_key,
+				)
+				.unwrap();
 
 			let handles = Handles::new(
 				ephemeral_file.display().to_string(),
