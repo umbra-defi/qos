@@ -324,14 +324,16 @@ pub enum ProtocolMsg {
 	/// manifest's app key minter.
 	MintAppKeyRequest {
 		/// The minter's signature over
-		/// `services::app_key::app_key_mint_order_message` for this manifest
-		/// and the receiving enclave's setup Ephemeral Key.
+		/// `services::app_key::app_key_mint_order_message` for this manifest,
+		/// the receiving enclave's setup Ephemeral Key and `expires_at_ms`.
 		#[serde(with = "qos_hex::serde")]
 		order_signature: Vec<u8>,
 		/// The minter's full hybrid public key, which must digest to the
 		/// manifest's `appKeyMinter`.
 		#[serde(with = "qos_hex::serde")]
 		minter_public_key: Vec<u8>,
+		/// The order's signed expiry, in milliseconds since the Unix epoch.
+		expires_at_ms: u64,
 	},
 	/// Successful response to [`Self::MintAppKeyRequest`].
 	MintAppKeyResponse,

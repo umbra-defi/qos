@@ -803,6 +803,7 @@ mod handlers {
 		if let ProtocolMsg::MintAppKeyRequest {
 			order_signature,
 			minter_public_key,
+			expires_at_ms,
 		} = req
 		{
 			Some(
@@ -810,6 +811,7 @@ mod handlers {
 					state,
 					order_signature,
 					minter_public_key,
+					*expires_at_ms,
 				)
 				.map(|()| ProtocolMsg::MintAppKeyResponse)
 				.map_err(ProtocolMsg::ProtocolErrorResponse),

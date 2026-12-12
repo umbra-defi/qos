@@ -252,6 +252,14 @@ pub enum ProtocolError {
 		/// Canonical JSON hash of the new manifest's share set, as hex.
 		actual: String,
 	},
+	/// An app key mint order has expired by the enclave's clock, or names an
+	/// expiry further ahead than the longest lifetime an order may have.
+	AppKeyMintOrderExpiry {
+		/// The enclave's clock, in milliseconds since the Unix epoch.
+		now_ms: u64,
+		/// The expiry the order names, in milliseconds since the Unix epoch.
+		expires_at_ms: u64,
+	},
 }
 
 impl From<std::io::Error> for ProtocolError {
@@ -526,6 +534,13 @@ impl std::fmt::Display for ProtocolError {
 				write!(
 					f,
 					"different share set: expected {expected}, got {actual}"
+				)
+			}
+			Self::AppKeyMintOrderExpiry { now_ms, expires_at_ms } => {
+				write!(
+					f,
+					"app key mint order expiring at {expires_at_ms} ms is not valid at {now_ms} ms: \
+					 expired, or valid for longer than an order may be"
 				)
 			}
 		}

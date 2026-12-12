@@ -8,7 +8,9 @@
 //!
 //! - a mint order: the minter's signature over [`app_key_mint_order_message`],
 //!   which names this boot's setup ephemeral key, so an order mints on exactly
-//!   one boot and a host cannot replay it to another;
+//!   one boot and a host cannot replay it to another, and an expiry the
+//!   enclave checks against its own clock, so an order a host holds back stops
+//!   working;
 //! - the app key itself, sealed by an attested enclave of the same manifest
 //!   ([`app_key_transfer_user_data`]).
 //!
@@ -40,6 +42,10 @@ use crate::protocol::{
 const APP_KEY_TRANSFER_DOMAIN: &[u8] = b"qos_app_key_transfer_v1";
 /// Domain separating [`app_key_mint_order_message`].
 const APP_KEY_MINT_ORDER_DOMAIN: &[u8] = b"qos_app_key_mint_order_v1";
+
+/// The longest a mint order may stay valid, from the enclave's clock when it
+/// is posted to the expiry it names: one hour.
+pub const MAX_MINT_ORDER_LIFETIME_MS: u64 = 60 * 60 * 1000;
 
 /// An app key sealed by an enclave to a waiting boot of the same manifest,
 /// with the sender's attestation document binding the ciphertext: what
@@ -87,20 +93,25 @@ pub fn app_key_transfer_user_data(
 }
 
 /// The message a manifest's app key minter signs to order one boot to mint:
-/// a domain, the manifest hash and the boot's setup ephemeral key binding.
+/// a domain, the manifest hash, the boot's setup ephemeral key binding and the
+/// order's expiry in milliseconds since the Unix epoch, 8 bytes big-endian.
 #[must_use]
 pub fn app_key_mint_order_message(
 	manifest_hash: &[u8],
 	setup_ephemeral_binding: &[u8],
+	expires_at_ms: u64,
 ) -> Vec<u8> {
+	let expiry = expires_at_ms.to_be_bytes();
 	let mut message = Vec::with_capacity(
 		APP_KEY_MINT_ORDER_DOMAIN.len()
 			+ manifest_hash.len()
-			+ setup_ephemeral_binding.len(),
+			+ setup_ephemeral_binding.len()
+			+ expiry.len(),
 	);
 	message.extend_from_slice(APP_KEY_MINT_ORDER_DOMAIN);
 	message.extend_from_slice(manifest_hash);
 	message.extend_from_slice(setup_ephemeral_binding);
+	message.extend_from_slice(&expiry);
 	message
 }
 
@@ -140,13 +151,16 @@ pub(in crate::protocol) fn settle_quorum_key(
 ///
 /// # Errors
 ///
-/// Refuses, leaving the boot waiting, when the manifest names no minter or the
+/// Refuses, leaving the boot waiting, when the manifest names no minter, the
 /// order is not the minter's signature over this boot's
-/// [`app_key_mint_order_message`].
+/// [`app_key_mint_order_message`] with `expires_at_ms`, or the enclave's clock
+/// reads `expires_at_ms` or later, or more than
+/// [`MAX_MINT_ORDER_LIFETIME_MS`] before it.
 pub(in crate::protocol) fn mint_app_key(
 	state: &mut ProtocolState,
 	order_signature: &[u8],
 	minter_public_key: &[u8],
+	expires_at_ms: u64,
 ) -> Result<(), ProtocolError> {
 	let manifest = state.handles.get_manifest_envelope()?.manifest();
 	let minter =
@@ -164,10 +178,20 @@ pub(in crate::protocol) fn mint_app_key(
 			&app_key_mint_order_message(
 				&manifest.manifest_hash(),
 				&setup_binding,
+				expires_at_ms,
 			),
 			order_signature,
 		)
 		.map_err(|_| ProtocolError::AppKeyMintOrderInvalid)?;
+	let now_ms = state.attestor.timestamp_ms()?;
+	if now_ms >= expires_at_ms
+		|| expires_at_ms - now_ms > MAX_MINT_ORDER_LIFETIME_MS
+	{
+		return Err(ProtocolError::AppKeyMintOrderExpiry {
+			now_ms,
+			expires_at_ms,
+		});
+	}
 
 	// Generate before taking the quorum key the boot holds, so a failure here
 	// leaves the boot able to take the next order.
@@ -375,8 +399,13 @@ pub(super) mod test {
 	use qos_test_primitives::PathWrapper;
 
 	use super::{
-		Settled, app_key_mint_order_message, app_key_transfer_user_data,
+		MAX_MINT_ORDER_LIFETIME_MS, Settled, app_key_mint_order_message,
+		app_key_transfer_user_data,
 	};
+
+	/// An expiry ten minutes after the mock NSM's clock.
+	const ORDER_EXPIRES_AT_MS: u64 =
+		qos_nsm::mock::MOCK_ATTESTATION_DOC_TIMESTAMP + 10 * 60 * 1000;
 	use crate::{
 		handles::Handles,
 		protocol::{
@@ -587,12 +616,22 @@ pub(super) mod test {
 		envelope: &VersionedManifestEnvelope,
 		eph_pair: &PairKey,
 	) -> Vec<u8> {
+		sign_order_expiring(minter, envelope, eph_pair, ORDER_EXPIRES_AT_MS)
+	}
+
+	fn sign_order_expiring(
+		minter: &TripletKey,
+		envelope: &VersionedManifestEnvelope,
+		eph_pair: &PairKey,
+		expires_at_ms: u64,
+	) -> Vec<u8> {
 		minter
 			.sign_for(
 				SigningPurpose::AppKeyMintOrder,
 				&app_key_mint_order_message(
 					&envelope.manifest_hash(),
 					&eph_pair.public_key().attestation_binding(),
+					expires_at_ms,
 				),
 			)
 			.unwrap()
@@ -627,7 +666,8 @@ pub(super) mod test {
 			mint_app_key(
 				&mut receiver.state,
 				&vec![0; qos_hybrid::signature_len::<qos_hybrid::Triplet>()],
-				&[]
+				&[],
+				ORDER_EXPIRES_AT_MS
 			),
 			Err(ProtocolError::AppKeyMinterNotNamed)
 		);
@@ -681,6 +721,7 @@ pub(super) mod test {
 			&mut receiver.state,
 			&sign_order(&minter, &envelope, &args.eph_pair),
 			&minter.public_key().to_bytes(),
+			ORDER_EXPIRES_AT_MS,
 		)
 		.unwrap();
 
@@ -719,7 +760,8 @@ pub(super) mod test {
 				mint_app_key(
 					&mut receiver.state,
 					&order,
-					&minter.public_key().to_bytes()
+					&minter.public_key().to_bytes(),
+					ORDER_EXPIRES_AT_MS
 				),
 				Err(ProtocolError::AppKeyMintOrderInvalid),
 				"only the minter's order for this manifest and this boot mints"
@@ -730,7 +772,8 @@ pub(super) mod test {
 			mint_app_key(
 				&mut receiver.state,
 				&sign_order(&impostor, &envelope, &args.eph_pair),
-				&impostor.public_key().to_bytes()
+				&impostor.public_key().to_bytes(),
+				ORDER_EXPIRES_AT_MS
 			),
 			Err(ProtocolError::AppKeyMintOrderInvalid),
 			"a key that does not digest to the manifest's minter cannot order"
@@ -741,8 +784,69 @@ pub(super) mod test {
 			&mut receiver.state,
 			&sign_order(&minter, &envelope, &args.eph_pair),
 			&minter.public_key().to_bytes(),
+			ORDER_EXPIRES_AT_MS,
 		)
 		.expect("a refused order leaves the boot waiting for a valid one");
+	}
+
+	#[test]
+	fn an_order_outside_its_validity_is_refused() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let mut receiver = enclave(
+			"refuses_expired_order",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		receiver.state.set_pending_quorum_key(args.quorum_pair.clone());
+		let now_ms = qos_nsm::mock::MOCK_ATTESTATION_DOC_TIMESTAMP;
+		let minter_public_key = minter.public_key().to_bytes();
+
+		for expires_at_ms in
+			[now_ms - 1, now_ms, now_ms + MAX_MINT_ORDER_LIFETIME_MS + 1]
+		{
+			assert_eq!(
+				mint_app_key(
+					&mut receiver.state,
+					&sign_order_expiring(
+						&minter,
+						&envelope,
+						&args.eph_pair,
+						expires_at_ms
+					),
+					&minter_public_key,
+					expires_at_ms,
+				),
+				Err(ProtocolError::AppKeyMintOrderExpiry {
+					now_ms,
+					expires_at_ms
+				}),
+				"an order expired or valid for too long is refused"
+			);
+		}
+		assert_eq!(
+			mint_app_key(
+				&mut receiver.state,
+				&sign_order(&minter, &envelope, &args.eph_pair),
+				&minter_public_key,
+				ORDER_EXPIRES_AT_MS + 1,
+			),
+			Err(ProtocolError::AppKeyMintOrderInvalid),
+			"the expiry is signed, so a host cannot extend it"
+		);
+		assert!(receiver.state.handles.get_app_key().is_err());
+
+		let longest = now_ms + MAX_MINT_ORDER_LIFETIME_MS;
+		mint_app_key(
+			&mut receiver.state,
+			&sign_order_expiring(&minter, &envelope, &args.eph_pair, longest),
+			&minter_public_key,
+			longest,
+		)
+		.expect("an order valid for the longest lifetime mints");
 	}
 
 	#[test]
@@ -936,6 +1040,7 @@ pub(super) mod test {
 				&ProtocolMsg::MintAppKeyRequest {
 					order_signature: forged,
 					minter_public_key: minter.public_key().to_bytes(),
+					expires_at_ms: ORDER_EXPIRES_AT_MS,
 				}
 			),
 			ProtocolMsg::ProtocolErrorResponse(
@@ -957,6 +1062,7 @@ pub(super) mod test {
 						&args.eph_pair
 					),
 					minter_public_key: minter.public_key().to_bytes(),
+					expires_at_ms: ORDER_EXPIRES_AT_MS,
 				}
 			),
 			ProtocolMsg::MintAppKeyResponse
@@ -1086,6 +1192,7 @@ pub(super) mod test {
 			booted.state.handle_msg_response(&ProtocolMsg::MintAppKeyRequest {
 				order_signature: sign_order(&minter, &envelope, &setup_pair),
 				minter_public_key: minter.public_key().to_bytes(),
+				expires_at_ms: ORDER_EXPIRES_AT_MS,
 			}),
 			ProtocolMsg::MintAppKeyResponse
 		);

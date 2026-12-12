@@ -57,6 +57,8 @@ const QUORUM_THRESHOLD_FILE: &str = "quorum_threshold";
 const DR_WRAPPED_QUORUM_KEY: &str = "dr_wrapped_quorum_key";
 const PCRS_PATH: &str = "aws-x86_64.pcrs";
 const GENESIS_DR_ARTIFACTS: &str = "genesis_dr_artifacts";
+/// How long a mint order stays valid when no expiry is given: ten minutes.
+const DEFAULT_MINT_ORDER_VALIDITY_MS: u64 = 10 * 60 * 1000;
 
 const DANGEROUS_DEV_BOOT_MEMBER: &str = "DANGEROUS_DEV_BOOT_MEMBER";
 const DANGEROUS_DEV_BOOT_NAMESPACE: &str =
@@ -175,6 +177,9 @@ pub enum Error {
 	ManifestNamesNoAppKeyMinter,
 	/// The master seed is not the manifest's app key minter.
 	NotTheAppKeyMinter,
+	/// An app key mint order file is not a signature, a public key and an
+	/// expiry, one per line.
+	InvalidMintOrder(String),
 	/// Failed to construct a manifest from the supplied configuration.
 	ManifestBuilder(ManifestBuilderError),
 	/// The manifest schema is not supported by this client operation.
@@ -1638,13 +1643,24 @@ pub(crate) fn inject_key<P: AsRef<Path>>(
 /// attestation document is at `attestation_doc_path` to mint the app key of
 /// the manifest in `manifest_envelope_path`, and write it as hex.
 ///
-/// The order names the boot's setup ephemeral key, checked against the
-/// document's binding, so it mints on that boot only.
+/// The minter signs only for a boot it has checked: the document must chain
+/// to the AWS root, carry the manifest's PCR0 to PCR3, attest the manifest
+/// hash with the setup commitment, and bind the ephemeral key beside it, and
+/// the envelope's manifest approvals must meet the manifest set's threshold.
+/// `unsafe_skip_attestation` skips the document checks, for mock enclaves.
+///
+/// The order names the boot's setup ephemeral key, so it mints on that boot
+/// only, and expires at `expires_at_ms`, by default ten minutes from now; the
+/// enclave refuses an order further than
+/// [`qos_core::protocol::services::app_key::MAX_MINT_ORDER_LIFETIME_MS`]
+/// ahead of its clock.
 pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 	manifest_envelope_path: P,
 	attestation_doc_path: P,
 	master_seed_path: P,
 	order_path: P,
+	unsafe_skip_attestation: bool,
+	expires_at_ms: Option<u64>,
 ) -> Result<(), Error> {
 	let manifest_envelope =
 		read_manifest_envelope_compat(manifest_envelope_path)?;
@@ -1657,26 +1673,56 @@ pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 		return Err(Error::NotTheAppKeyMinter);
 	}
 
+	manifest_envelope.check_approvals()?;
+
 	let cose_sign1 = fs::read(attestation_doc_path.as_ref())
 		.map_err(Error::FailedToReadAttestationDoc)?;
-	let attestation_doc =
-		qos_nsm::nitro::unsafe_attestation_doc_from_der(&cose_sign1)?;
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.unwrap_or_default();
+	let attestation_doc = if unsafe_skip_attestation {
+		println!("**WARNING:** Skipping attestation document verification.");
+		unsafe_attestation_doc_from_der(&cose_sign1)?
+	} else {
+		let attestation_doc = attestation_doc_from_der(
+			&cose_sign1,
+			&cert_from_pem(AWS_ROOT_CERT_PEM)?,
+			now.as_secs(),
+		)?;
+		let manifest = manifest_envelope.clone().manifest();
+		verify_attestation_doc_against_manifest_setup(
+			&attestation_doc,
+			ManifestAttestationInput {
+				manifest_hash: &manifest_envelope.manifest_hash(),
+				pcr0: &manifest.enclave().pcr0,
+				pcr1: &manifest.enclave().pcr1,
+				pcr2: &manifest.enclave().pcr2,
+				pcr3: &manifest.enclave().pcr3,
+			},
+		)?;
+		attestation_doc
+	};
 	let ephemeral_key = attested_ephemeral_key(
 		&attestation_doc,
 		&read_ephemeral_public_key(&attestation_doc_path)?,
 	)?;
 
+	let now_ms = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+	let expires_at_ms = expires_at_ms.unwrap_or_else(|| {
+		now_ms.saturating_add(DEFAULT_MINT_ORDER_VALIDITY_MS)
+	});
 	let order = minter_pair.sign_for(
 		SigningPurpose::AppKeyMintOrder,
 		&app_key_mint_order_message(
 			&manifest_envelope.manifest_hash(),
 			&ephemeral_key.attestation_binding(),
+			expires_at_ms,
 		),
 	)?;
 	write_with_msg(
 		order_path.as_ref(),
 		format!(
-			"{}\n{}\n",
+			"{}\n{}\n{expires_at_ms}\n",
 			qos_hex::encode(&order),
 			qos_hex::encode(&minter_public_key)
 		)
@@ -1698,12 +1744,21 @@ pub(crate) fn mint_app_key<P: AsRef<Path>>(
 			error: e.to_string(),
 		}
 	})?;
-	// The order file holds the signature, then the minter's public key.
+	// The order file holds the signature, the minter's public key, then the
+	// expiry in milliseconds since the Unix epoch.
 	let mut lines = order.lines().map(str::trim);
 	let order_signature = qos_hex::decode(lines.next().unwrap_or_default())?;
 	let minter_public_key = qos_hex::decode(lines.next().unwrap_or_default())?;
-	let req =
-		ProtocolMsg::MintAppKeyRequest { order_signature, minter_public_key };
+	let expires_at_ms = lines
+		.next()
+		.unwrap_or_default()
+		.parse::<u64>()
+		.map_err(|e| Error::InvalidMintOrder(format!("expiry: {e}")))?;
+	let req = ProtocolMsg::MintAppKeyRequest {
+		order_signature,
+		minter_public_key,
+		expires_at_ms,
+	};
 
 	match request::post(uri, &req).unwrap() {
 		ProtocolMsg::MintAppKeyResponse => println!("App key minted."),
