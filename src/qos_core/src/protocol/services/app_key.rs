@@ -8,7 +8,9 @@
 //!
 //! - a mint order: the minter's signature over [`app_key_mint_order_message`],
 //!   which names this boot's setup ephemeral key, so an order mints on exactly
-//!   one boot and a host cannot replay it to another;
+//!   one boot and a host cannot replay it to another, and an expiry the
+//!   enclave checks against its own clock, so an order a host holds back stops
+//!   working;
 //! - the app key itself, sealed by an attested enclave of the same manifest
 //!   ([`app_key_transfer_user_data`]).
 //!
@@ -19,7 +21,9 @@
 //! same way straight after its manifest is approved, and pivots once it holds
 //! the app key.
 
-use qos_hybrid::{PairKey, PairPublic, TripletKey, TripletPublic};
+use qos_hybrid::{
+	PairKey, PairPublic, SigningPurpose, TripletKey, TripletPublic,
+};
 use qos_nsm::{
 	nitro::ManifestAttestationInput,
 	types::{NsmRequest, NsmResponse},
@@ -38,6 +42,10 @@ use crate::protocol::{
 const APP_KEY_TRANSFER_DOMAIN: &[u8] = b"qos_app_key_transfer_v1";
 /// Domain separating [`app_key_mint_order_message`].
 const APP_KEY_MINT_ORDER_DOMAIN: &[u8] = b"qos_app_key_mint_order_v1";
+
+/// The longest a mint order may stay valid, from the enclave's clock when it
+/// is posted to the expiry it names: one hour.
+pub const MAX_MINT_ORDER_LIFETIME_MS: u64 = 60 * 60 * 1000;
 
 /// An app key sealed by an enclave to a waiting boot of the same manifest,
 /// with the sender's attestation document binding the ciphertext: what
@@ -85,20 +93,25 @@ pub fn app_key_transfer_user_data(
 }
 
 /// The message a manifest's app key minter signs to order one boot to mint:
-/// a domain, the manifest hash and the boot's setup ephemeral key binding.
+/// a domain, the manifest hash, the boot's setup ephemeral key binding and the
+/// order's expiry in milliseconds since the Unix epoch, 8 bytes big-endian.
 #[must_use]
 pub fn app_key_mint_order_message(
 	manifest_hash: &[u8],
 	setup_ephemeral_binding: &[u8],
+	expires_at_ms: u64,
 ) -> Vec<u8> {
+	let expiry = expires_at_ms.to_be_bytes();
 	let mut message = Vec::with_capacity(
 		APP_KEY_MINT_ORDER_DOMAIN.len()
 			+ manifest_hash.len()
-			+ setup_ephemeral_binding.len(),
+			+ setup_ephemeral_binding.len()
+			+ expiry.len(),
 	);
 	message.extend_from_slice(APP_KEY_MINT_ORDER_DOMAIN);
 	message.extend_from_slice(manifest_hash);
 	message.extend_from_slice(setup_ephemeral_binding);
+	message.extend_from_slice(&expiry);
 	message
 }
 
@@ -138,13 +151,16 @@ pub(in crate::protocol) fn settle_quorum_key(
 ///
 /// # Errors
 ///
-/// Refuses, leaving the boot waiting, when the manifest names no minter or the
+/// Refuses, leaving the boot waiting, when the manifest names no minter, the
 /// order is not the minter's signature over this boot's
-/// [`app_key_mint_order_message`].
+/// [`app_key_mint_order_message`] with `expires_at_ms`, or the enclave's clock
+/// reads `expires_at_ms` or later, or more than
+/// [`MAX_MINT_ORDER_LIFETIME_MS`] before it.
 pub(in crate::protocol) fn mint_app_key(
 	state: &mut ProtocolState,
 	order_signature: &[u8],
 	minter_public_key: &[u8],
+	expires_at_ms: u64,
 ) -> Result<(), ProtocolError> {
 	let manifest = state.handles.get_manifest_envelope()?.manifest();
 	let minter =
@@ -157,17 +173,31 @@ pub(in crate::protocol) fn mint_app_key(
 	let setup_binding =
 		state.handles.get_ephemeral_key()?.public_key().attestation_binding();
 	minter
-		.verify(
+		.verify_for(
+			SigningPurpose::AppKeyMintOrder,
 			&app_key_mint_order_message(
 				&manifest.manifest_hash(),
 				&setup_binding,
+				expires_at_ms,
 			),
 			order_signature,
 		)
 		.map_err(|_| ProtocolError::AppKeyMintOrderInvalid)?;
+	let now_ms = state.attestor.timestamp_ms()?;
+	if now_ms >= expires_at_ms
+		|| expires_at_ms - now_ms > MAX_MINT_ORDER_LIFETIME_MS
+	{
+		return Err(ProtocolError::AppKeyMintOrderExpiry {
+			now_ms,
+			expires_at_ms,
+		});
+	}
 
+	// Generate before taking the quorum key the boot holds, so a failure here
+	// leaves the boot able to take the next order.
+	let app_key = PairKey::generate()?;
 	let quorum_pair = take_quorum_key(state, manifest.no_quorum_key())?;
-	finish(state, quorum_pair.as_ref(), Some(&PairKey::generate()?))
+	finish(state, quorum_pair.as_ref(), Some(&app_key))
 }
 
 /// Install the app key an attested enclave of this manifest sealed to this
@@ -190,16 +220,20 @@ pub(in crate::protocol) fn inject_app_key(
 }
 
 /// The quorum key held waiting for the app key, or none for a manifest that
-/// boots without one.
+/// boots without one. A boot that should hold one and does not cannot finish,
+/// so it is marked spent.
 fn take_quorum_key(
 	state: &mut ProtocolState,
 	no_quorum_key: bool,
 ) -> Result<Option<TripletKey>, ProtocolError> {
 	if no_quorum_key {
-		Ok(None)
-	} else {
-		state.take_pending_quorum_key().map(Some)
+		return Ok(None);
 	}
+	let taken = state.take_pending_quorum_key();
+	if taken.is_err() {
+		state.mark_boot_spent();
+	}
+	taken.map(Some)
 }
 
 /// Seal this enclave's app key to a boot of the same manifest that is waiting
@@ -303,6 +337,14 @@ fn receive_app_key(
 		&manifest.manifest_hash(),
 	)
 	.map_err(not_attested)?;
+	// QOS attests a sealed app key with no public key. A document carrying one
+	// was asked for by someone else in the enclave, such as its pivot.
+	if attestation_doc.public_key.is_some() {
+		return Err(ProtocolError::AppKeyTransferNotAttested(
+			"the document carries a public key, so QOS did not seal this app key"
+				.to_string(),
+		));
+	}
 
 	let bytes = ephemeral_pair.decrypt(encrypted_app_key)?;
 	let master_seed: Zeroizing<[u8; qos_hybrid::MASTER_SEED_LEN]> =
@@ -318,7 +360,24 @@ fn receive_app_key(
 /// Rotate to the live ephemeral key, then write the app key, if any, and the
 /// quorum key, if any. The last file written starts the pivot (see
 /// `reaper.rs`).
+///
+/// The steps are not atomic and none can be redone: the live ephemeral key is
+/// taken once and the setup key is gone after the rotation. A failure
+/// therefore marks the boot spent, so its route ends unrecoverable instead of
+/// leaving a boot that waits for a request it can no longer serve.
 fn finish(
+	state: &mut ProtocolState,
+	quorum_pair: Option<&TripletKey>,
+	app_key: Option<&PairKey>,
+) -> Result<(), ProtocolError> {
+	let written = write_keys(state, quorum_pair, app_key);
+	if written.is_err() {
+		state.mark_boot_spent();
+	}
+	written
+}
+
+fn write_keys(
 	state: &mut ProtocolState,
 	quorum_pair: Option<&TripletKey>,
 	app_key: Option<&PairKey>,
@@ -338,7 +397,7 @@ fn finish(
 
 #[cfg(test)]
 pub(super) mod test {
-	use qos_hybrid::{PairKey, TripletKey};
+	use qos_hybrid::{PairKey, SigningPurpose, TripletKey};
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -348,8 +407,13 @@ pub(super) mod test {
 	use qos_test_primitives::PathWrapper;
 
 	use super::{
-		Settled, app_key_mint_order_message, app_key_transfer_user_data,
+		MAX_MINT_ORDER_LIFETIME_MS, Settled, app_key_mint_order_message,
+		app_key_transfer_user_data,
 	};
+
+	/// An expiry ten minutes after the mock NSM's clock.
+	const ORDER_EXPIRES_AT_MS: u64 =
+		qos_nsm::mock::MOCK_ATTESTATION_DOC_TIMESTAMP + 10 * 60 * 1000;
 	use crate::{
 		handles::Handles,
 		protocol::{
@@ -421,7 +485,9 @@ pub(super) mod test {
 		let manifest_set_approvals = args.members_with_keys[..2]
 			.iter()
 			.map(|(pair, member)| Approval {
-				signature: pair.sign(&hash).unwrap(),
+				signature: pair
+					.sign_for(SigningPurpose::ManifestApproval, &hash)
+					.unwrap(),
 				member: member.clone(),
 			})
 			.collect();
@@ -484,7 +550,7 @@ pub(super) mod test {
 	/// An enclave's files and state, removed on drop.
 	struct Enclave {
 		state: ProtocolState,
-		_files: Vec<PathWrapper<String>>,
+		files: Vec<PathWrapper<String>>,
 	}
 
 	/// An enclave running `envelope` with ephemeral key `eph_pair`, holding
@@ -522,7 +588,7 @@ pub(super) mod test {
 		}
 		let mut state = ProtocolState::new(Box::new(nsm), handles, None);
 		state.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
-		Enclave { state, _files: files }
+		Enclave { state, files }
 	}
 
 	/// Forward the quorum key, and the app key when the manifests match, from
@@ -558,11 +624,24 @@ pub(super) mod test {
 		envelope: &VersionedManifestEnvelope,
 		eph_pair: &PairKey,
 	) -> Vec<u8> {
+		sign_order_expiring(minter, envelope, eph_pair, ORDER_EXPIRES_AT_MS)
+	}
+
+	fn sign_order_expiring(
+		minter: &TripletKey,
+		envelope: &VersionedManifestEnvelope,
+		eph_pair: &PairKey,
+		expires_at_ms: u64,
+	) -> Vec<u8> {
 		minter
-			.sign(&app_key_mint_order_message(
-				&envelope.manifest_hash(),
-				&eph_pair.public_key().attestation_binding(),
-			))
+			.sign_for(
+				SigningPurpose::AppKeyMintOrder,
+				&app_key_mint_order_message(
+					&envelope.manifest_hash(),
+					&eph_pair.public_key().attestation_binding(),
+					expires_at_ms,
+				),
+			)
 			.unwrap()
 	}
 
@@ -595,7 +674,8 @@ pub(super) mod test {
 			mint_app_key(
 				&mut receiver.state,
 				&vec![0; qos_hybrid::signature_len::<qos_hybrid::Triplet>()],
-				&[]
+				&[],
+				ORDER_EXPIRES_AT_MS
 			),
 			Err(ProtocolError::AppKeyMinterNotNamed)
 		);
@@ -649,6 +729,7 @@ pub(super) mod test {
 			&mut receiver.state,
 			&sign_order(&minter, &envelope, &args.eph_pair),
 			&minter.public_key().to_bytes(),
+			ORDER_EXPIRES_AT_MS,
 		)
 		.unwrap();
 
@@ -687,7 +768,8 @@ pub(super) mod test {
 				mint_app_key(
 					&mut receiver.state,
 					&order,
-					&minter.public_key().to_bytes()
+					&minter.public_key().to_bytes(),
+					ORDER_EXPIRES_AT_MS
 				),
 				Err(ProtocolError::AppKeyMintOrderInvalid),
 				"only the minter's order for this manifest and this boot mints"
@@ -698,7 +780,8 @@ pub(super) mod test {
 			mint_app_key(
 				&mut receiver.state,
 				&sign_order(&impostor, &envelope, &args.eph_pair),
-				&impostor.public_key().to_bytes()
+				&impostor.public_key().to_bytes(),
+				ORDER_EXPIRES_AT_MS
 			),
 			Err(ProtocolError::AppKeyMintOrderInvalid),
 			"a key that does not digest to the manifest's minter cannot order"
@@ -709,8 +792,69 @@ pub(super) mod test {
 			&mut receiver.state,
 			&sign_order(&minter, &envelope, &args.eph_pair),
 			&minter.public_key().to_bytes(),
+			ORDER_EXPIRES_AT_MS,
 		)
 		.expect("a refused order leaves the boot waiting for a valid one");
+	}
+
+	#[test]
+	fn an_order_outside_its_validity_is_refused() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let mut receiver = enclave(
+			"refuses_expired_order",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		receiver.state.set_pending_quorum_key(args.quorum_pair.clone());
+		let now_ms = qos_nsm::mock::MOCK_ATTESTATION_DOC_TIMESTAMP;
+		let minter_public_key = minter.public_key().to_bytes();
+
+		for expires_at_ms in
+			[now_ms - 1, now_ms, now_ms + MAX_MINT_ORDER_LIFETIME_MS + 1]
+		{
+			assert_eq!(
+				mint_app_key(
+					&mut receiver.state,
+					&sign_order_expiring(
+						&minter,
+						&envelope,
+						&args.eph_pair,
+						expires_at_ms
+					),
+					&minter_public_key,
+					expires_at_ms,
+				),
+				Err(ProtocolError::AppKeyMintOrderExpiry {
+					now_ms,
+					expires_at_ms
+				}),
+				"an order expired or valid for too long is refused"
+			);
+		}
+		assert_eq!(
+			mint_app_key(
+				&mut receiver.state,
+				&sign_order(&minter, &envelope, &args.eph_pair),
+				&minter_public_key,
+				ORDER_EXPIRES_AT_MS + 1,
+			),
+			Err(ProtocolError::AppKeyMintOrderInvalid),
+			"the expiry is signed, so a host cannot extend it"
+		);
+		assert!(receiver.state.handles.get_app_key().is_err());
+
+		let longest = now_ms + MAX_MINT_ORDER_LIFETIME_MS;
+		mint_app_key(
+			&mut receiver.state,
+			&sign_order_expiring(&minter, &envelope, &args.eph_pair, longest),
+			&minter_public_key,
+			longest,
+		)
+		.expect("an order valid for the longest lifetime mints");
 	}
 
 	#[test]
@@ -784,6 +928,55 @@ pub(super) mod test {
 
 		assert!(waiting.state.handles.get_app_key().unwrap() == app_pair);
 		assert!(waiting.state.handles.quorum_key_exists());
+	}
+
+	#[test]
+	fn a_document_carrying_a_public_key_does_not_vouch_for_an_app_key() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let hash = envelope.manifest_hash();
+		let nsm = enclave_nsm(envelope.enclave(), &hash, &args.eph_pair);
+		let peer = enclave(
+			"peer_pivot_document",
+			&envelope,
+			&PairKey::generate().unwrap(),
+			nsm,
+			Some((&args.quorum_pair, Some(&PairKey::generate().unwrap()))),
+		);
+		let known = PairKey::generate().unwrap();
+		let encrypted = args
+			.eph_pair
+			.public_key()
+			.encrypt(&known.to_master_seed()[..])
+			.unwrap();
+		let user_data = app_key_transfer_user_data(
+			&args.eph_pair.public_key().attestation_binding(),
+			&encrypted,
+		);
+		let NsmResponse::Attestation { document } =
+			peer.state.attestor.nsm_process_request(NsmRequest::Attestation {
+				user_data: Some(user_data.to_vec()),
+				nonce: None,
+				public_key: Some(b"a key the pivot chose".to_vec()),
+			})
+		else {
+			panic!("the mock NSM attests");
+		};
+		let mut waiting = enclave(
+			"pivot_document_waiting",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		waiting.state.set_pending_quorum_key(args.quorum_pair.clone());
+
+		assert!(matches!(
+			inject_app_key(&mut waiting.state, &encrypted, &document),
+			Err(ProtocolError::AppKeyTransferNotAttested(_))
+		));
+		assert!(waiting.state.handles.get_app_key().is_err());
 	}
 
 	#[test]
@@ -904,6 +1097,7 @@ pub(super) mod test {
 				&ProtocolMsg::MintAppKeyRequest {
 					order_signature: forged,
 					minter_public_key: minter.public_key().to_bytes(),
+					expires_at_ms: ORDER_EXPIRES_AT_MS,
 				}
 			),
 			ProtocolMsg::ProtocolErrorResponse(
@@ -925,6 +1119,7 @@ pub(super) mod test {
 						&args.eph_pair
 					),
 					minter_public_key: minter.public_key().to_bytes(),
+					expires_at_ms: ORDER_EXPIRES_AT_MS,
 				}
 			),
 			ProtocolMsg::MintAppKeyResponse
@@ -976,7 +1171,7 @@ pub(super) mod test {
 			files[4].display().to_string(),
 		);
 		let state = ProtocolState::new(Box::new(MockNsm::new()), handles, None);
-		Enclave { state, _files: files }
+		Enclave { state, files }
 	}
 
 	/// Boot `envelope` on `enclave`, returning the setup ephemeral key the
@@ -1054,6 +1249,7 @@ pub(super) mod test {
 			booted.state.handle_msg_response(&ProtocolMsg::MintAppKeyRequest {
 				order_signature: sign_order(&minter, &envelope, &setup_pair),
 				minter_public_key: minter.public_key().to_bytes(),
+				expires_at_ms: ORDER_EXPIRES_AT_MS,
 			}),
 			ProtocolMsg::MintAppKeyResponse
 		);
@@ -1136,5 +1332,155 @@ pub(super) mod test {
 				ProtocolError::NoQuorumKeyToForward
 			)
 		);
+	}
+
+	#[test]
+	fn a_refused_boot_instruction_leaves_the_enclave_waiting_for_one() {
+		let args = get_test_args();
+		let envelope = no_quorum_key_envelope(&args, None, 2);
+		let mut waiting = unbooted("refused_boot");
+
+		assert!(matches!(
+			boot(&mut waiting, &envelope, b"not the pivot the manifest names"),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::InvalidPivotHash { .. }
+			))
+		));
+		let VersionedManifestEnvelope::V2(mut unapproved) = envelope.clone()
+		else {
+			unreachable!("no_quorum_key_envelope builds a v2 envelope")
+		};
+		unapproved.manifest_set_approvals.clear();
+		assert!(
+			boot(
+				&mut waiting,
+				&VersionedManifestEnvelope::V2(unapproved),
+				&args.pivot
+			)
+			.is_err()
+		);
+
+		assert_eq!(
+			waiting.state.get_phase(),
+			ProtocolPhase::WaitingForBootInstruction,
+			"a boot instruction anyone can post must not spend the boot"
+		);
+		assert!(!waiting.state.handles.manifest_envelope_exists());
+
+		boot(&mut waiting, &envelope, &args.pivot).unwrap();
+		assert_eq!(
+			waiting.state.get_phase(),
+			ProtocolPhase::BootedWithoutQuorumKey
+		);
+	}
+
+	#[test]
+	fn a_boot_that_fails_once_the_pcrs_are_locked_is_unrecoverable() {
+		let args = get_test_args();
+		let envelope = no_quorum_key_envelope(&args, None, 2);
+		let mut spent = unbooted("spent_boot");
+		// A pivot is already in place, which the boot finds only after it has
+		// extended and locked the PCRs and written the ephemeral key.
+		std::fs::write(&*spent.files[4], b"left by an earlier boot").unwrap();
+
+		assert_eq!(
+			boot(&mut spent, &envelope, &args.pivot),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::CannotModifyPostPivotStatic
+			))
+		);
+		assert_eq!(
+			spent.state.get_phase(),
+			ProtocolPhase::UnrecoverableError,
+			"the PCRs lock once, so this boot cannot be tried again"
+		);
+		assert_eq!(
+			boot(&mut spent, &envelope, &args.pivot),
+			Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::NoMatchingRoute(
+					ProtocolPhase::UnrecoverableError
+				)
+			))
+		);
+	}
+
+	#[test]
+	fn a_refused_forwarded_key_leaves_the_boot_waiting_for_the_right_one() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let EncryptedQuorumKey {
+			encrypted_quorum_key,
+			signature,
+			encrypted_app_key,
+			app_key_attestation_doc,
+		} = forward(
+			"refused_key",
+			&args,
+			&v2_envelope(&args, Some(&minter), 1),
+			&envelope,
+			None,
+		);
+		let mut receiver = enclave(
+			"refused_key_receiver",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		receiver.state = ProtocolState::new(
+			Box::new(MockNsm::new()),
+			receiver.state.handles.clone(),
+			Some(ProtocolPhase::WaitingForForwardedKey),
+		);
+		receiver
+			.state
+			.set_pending_live_ephemeral_key(PairKey::generate().unwrap());
+
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key: vec![1, 2, 3],
+					signature: vec![4; 8],
+					encrypted_app_key: None,
+					app_key_attestation_doc: None,
+				}
+			),
+			ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::InvalidEncryptedQuorumKeySignature
+			)
+		);
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key: encrypted_quorum_key.clone(),
+					signature: signature.clone(),
+					encrypted_app_key: Some(vec![5; 16]),
+					app_key_attestation_doc: None,
+				}
+			),
+			ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::AppKeyTransferIncomplete
+			)
+		);
+		assert_eq!(
+			receiver.state.get_phase(),
+			ProtocolPhase::WaitingForForwardedKey,
+			"a key anyone can post must not spend the boot"
+		);
+		assert!(!receiver.state.handles.quorum_key_exists());
+
+		assert_eq!(
+			receiver.state.handle_msg_response(
+				&ProtocolMsg::InjectKeyRequest {
+					encrypted_quorum_key,
+					signature,
+					encrypted_app_key,
+					app_key_attestation_doc,
+				}
+			),
+			ProtocolMsg::InjectKeyResponse { awaiting_app_key: true }
+		);
+		assert_eq!(receiver.state.get_phase(), ProtocolPhase::WaitingForAppKey);
 	}
 }

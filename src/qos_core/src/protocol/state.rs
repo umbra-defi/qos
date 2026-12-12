@@ -69,7 +69,8 @@ type ProtocolRouteHandler =
 struct ProtocolRoute {
 	handler: Box<ProtocolRouteHandler>,
 	ok_phase: ProtocolPhase, // the next phase if handler() == Ok
-	err_phase: ProtocolPhase, // the next phase if handler() == Err
+	// the next phase if handler() == Err, unless the handler spent the boot
+	err_phase: ProtocolPhase,
 	// Replaces `ok_phase` where the next phase depends on the booted manifest.
 	ok_phase_of: Option<fn(&ProtocolState) -> ProtocolPhase>,
 }
@@ -104,6 +105,9 @@ impl ProtocolRoute {
 				) => Some(ProtocolPhase::WaitingForAppKey),
 				Ok(_) => {
 					Some(self.ok_phase_of.map_or(self.ok_phase, |of| of(state)))
+				}
+				Err(_) if state.boot_is_spent() => {
+					Some(ProtocolPhase::UnrecoverableError)
 				}
 				Err(_) => Some(self.err_phase),
 			},
@@ -150,28 +154,33 @@ impl ProtocolRoute {
 		)
 	}
 
-	pub fn boot_genesis(_current_phase: ProtocolPhase) -> Self {
+	// A refused boot instruction leaves the enclave waiting for one: anyone
+	// can post to the enclave, so a malformed or unapproved instruction must
+	// not spend the boot. A boot that fails once it has started to change the
+	// enclave, from the PCR lock on, marks the boot spent and is unrecoverable
+	// (see `ProtocolState::mark_boot_spent`).
+	pub fn boot_genesis(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::boot_genesis),
 			ProtocolPhase::GenesisBooted,
-			ProtocolPhase::UnrecoverableError,
+			current_phase,
 		)
 	}
 
-	pub fn boot_standard(_current_phase: ProtocolPhase) -> Self {
+	pub fn boot_standard(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::boot_standard),
 			ProtocolPhase::WaitingForQuorumShards,
-			ProtocolPhase::UnrecoverableError,
+			current_phase,
 		)
 		.with_ok_phase_of(phase_after_boot_standard)
 	}
 
-	pub fn boot_key_forward(_current_phase: ProtocolPhase) -> Self {
+	pub fn boot_key_forward(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::boot_key_forward),
 			ProtocolPhase::WaitingForForwardedKey,
-			ProtocolPhase::UnrecoverableError,
+			current_phase,
 		)
 	}
 
@@ -202,11 +211,13 @@ impl ProtocolRoute {
 		)
 	}
 
-	pub fn inject_key(_current_phase: ProtocolPhase) -> Self {
+	// A refused key leaves the boot waiting for the right one: the checks that
+	// refuse it run before anything is written.
+	pub fn inject_key(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::inject_key),
 			ProtocolPhase::QuorumKeyProvisioned,
-			ProtocolPhase::UnrecoverableError,
+			current_phase,
 		)
 	}
 
@@ -289,6 +300,7 @@ pub(crate) struct ProtocolState {
 	pub handles: Handles,
 	pending_live_ephemeral_key: Option<PairKey>,
 	pending_quorum_key: Option<TripletKey>,
+	boot_spent: bool,
 	phase: ProtocolPhase,
 }
 
@@ -314,6 +326,7 @@ impl ProtocolState {
 			provisioner,
 			pending_live_ephemeral_key: None,
 			pending_quorum_key: None,
+			boot_spent: false,
 			phase: init_phase,
 			handles,
 		}
@@ -321,6 +334,19 @@ impl ProtocolState {
 
 	pub fn get_phase(&self) -> ProtocolPhase {
 		self.phase
+	}
+
+	/// Records that a handler failed after it began changing what the boot
+	/// holds: the PCRs, the key files or the keys held for them. The request
+	/// cannot be retried, so its route ends in
+	/// [`ProtocolPhase::UnrecoverableError`] whatever phase a refusal would
+	/// have left.
+	pub(crate) fn mark_boot_spent(&mut self) {
+		self.boot_spent = true;
+	}
+
+	fn boot_is_spent(&self) -> bool {
+		self.boot_spent
 	}
 
 	pub(crate) fn set_pending_live_ephemeral_key(&mut self, key: PairKey) {
@@ -777,6 +803,7 @@ mod handlers {
 		if let ProtocolMsg::MintAppKeyRequest {
 			order_signature,
 			minter_public_key,
+			expires_at_ms,
 		} = req
 		{
 			Some(
@@ -784,6 +811,7 @@ mod handlers {
 					state,
 					order_signature,
 					minter_public_key,
+					*expires_at_ms,
 				)
 				.map(|()| ProtocolMsg::MintAppKeyResponse)
 				.map_err(ProtocolMsg::ProtocolErrorResponse),

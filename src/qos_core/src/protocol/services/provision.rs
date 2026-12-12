@@ -4,11 +4,13 @@
 //! A booted enclave first takes the envelope ([`provide_quorum_key_envelope`]), accepted only when
 //! its digest is the manifest's. Each holder then posts its shard re-encrypted to the setup
 //! ephemeral key with an approval whose key's digests place it at one holder of the tree
-//! ([`provision`]). Once the shards satisfy the tree, the enclave rebuilds the envelope key, opens
+//! ([`provision`]). The approval signs [`share_set_approval_message`], which names that setup
+//! ephemeral key, so a host cannot replay it to another boot. Once the shards satisfy the tree, the enclave rebuilds the envelope key, opens
 //! the master seed and checks it is the namespace's quorum key.
 
 use std::collections::BTreeMap;
 
+use qos_hybrid::SigningPurpose;
 use qos_nested_shamir::{Path, Shard, point_hint};
 use zeroize::Zeroizing;
 
@@ -16,12 +18,39 @@ use crate::protocol::{
 	ProtocolError, ProtocolState,
 	services::{
 		app_key::{Settled, settle_quorum_key},
-		boot::{Approval, ShareHolderNode, VersionedManifestEnvelope},
+		boot::{
+			Approval, QuorumMember, ShareHolderNode, VersionedManifestEnvelope,
+		},
 		envelope::{
 			QuorumKeyEnvelope, decode_shard, envelope_binding, open_quorum_key,
 		},
 	},
 };
+
+/// Domain separating [`share_set_approval_message`].
+const SHARE_SET_APPROVAL_DOMAIN: &[u8] = b"qos_share_set_approval_v1";
+
+/// The message a share set holder signs, as a
+/// [`SigningPurpose::ShareSetApproval`], when it posts its shard to one boot:
+/// a domain, the manifest hash and the boot's setup ephemeral key binding.
+///
+/// Naming the setup ephemeral key ties the approval to the boot the holder
+/// checked the attestation of, so a host cannot replay it to another boot.
+#[must_use]
+pub fn share_set_approval_message(
+	manifest_hash: &[u8],
+	setup_ephemeral_binding: &[u8],
+) -> Vec<u8> {
+	let mut message = Vec::with_capacity(
+		SHARE_SET_APPROVAL_DOMAIN.len()
+			+ manifest_hash.len()
+			+ setup_ephemeral_binding.len(),
+	);
+	message.extend_from_slice(SHARE_SET_APPROVAL_DOMAIN);
+	message.extend_from_slice(manifest_hash);
+	message.extend_from_slice(setup_ephemeral_binding);
+	message
+}
 
 /// What a boot holds while it collects shards: the envelope, once provided, and each holder's
 /// shard by path.
@@ -84,8 +113,16 @@ pub(in crate::protocol) fn provision(
 		return Err(ProtocolError::QuorumKeyEnvelopeNotProvided);
 	};
 
-	// 1) the signature is valid, before touching anything the approver sent
-	approval.verify(&manifest_hash)?;
+	// 1) the signature approves this manifest's boot on this setup ephemeral key, before
+	// touching anything the approver sent
+	let ephemeral_key = state.handles.get_ephemeral_key()?;
+	approval.verify(
+		SigningPurpose::ShareSetApproval,
+		&share_set_approval_message(
+			&manifest_hash,
+			&ephemeral_key.public_key().attestation_binding(),
+		),
+	)?;
 	// 2) the approver's key is a holder of the tree that has not posted yet
 	let path = share_set
 		.locate(&approval.member)?
@@ -93,8 +130,16 @@ pub(in crate::protocol) fn provision(
 	if state.provisioner.shards.contains_key(&path) {
 		return Err(ProtocolError::ShareAlreadyProvisioned);
 	}
+	// The alias is not signed, so the record carries the one the manifest gives the holder.
+	let alias = share_set
+		.alias_of(&approval.member)
+		.ok_or(ProtocolError::NotShareSetMember)?
+		.to_string();
+	let recorded = Approval {
+		signature: approval.signature,
+		member: QuorumMember { alias, pub_key: approval.member.pub_key },
+	};
 
-	let ephemeral_key = state.handles.get_ephemeral_key()?;
 	let decrypted = Zeroizing::new(
 		ephemeral_key
 			.decrypt(encrypted_share)
@@ -131,8 +176,8 @@ pub(in crate::protocol) fn provision(
 				&mut inner.share_set_approvals
 			}
 		};
-		if !approvals.iter().any(|held| held.member == approval.member) {
-			approvals.push(approval);
+		if !approvals.iter().any(|held| held.member == recorded.member) {
+			approvals.push(recorded);
 		}
 		envelope
 	})?;
@@ -209,6 +254,26 @@ mod test {
 			pub_key: pair.public_key().to_bytes(),
 		};
 		(member, pair)
+	}
+
+	fn approve(
+		member: &QuorumMember,
+		pair: &TripletKey,
+		manifest_hash: &[u8],
+		eph_pair: &PairKey,
+	) -> Approval {
+		Approval {
+			member: member.clone(),
+			signature: pair
+				.sign_for(
+					SigningPurpose::ShareSetApproval,
+					&share_set_approval_message(
+						manifest_hash,
+						&eph_pair.public_key().attestation_binding(),
+					),
+				)
+				.unwrap(),
+		}
 	}
 
 	/// A manifest whose holder tree needs `root_threshold` of Umbra (2 of 3) and external
@@ -290,10 +355,7 @@ mod test {
 		let hash = manifest_envelope.manifest_hash();
 		let approvals = members
 			.iter()
-			.map(|(member, pair)| Approval {
-				member: member.clone(),
-				signature: pair.sign(&hash).unwrap(),
-			})
+			.map(|(member, pair)| approve(member, pair, &hash, &eph_pair))
 			.collect();
 		handles.put_manifest_envelope(manifest_envelope).unwrap();
 
@@ -425,14 +487,61 @@ mod test {
 			.get_manifest_envelope()
 			.unwrap()
 			.manifest_hash();
-		let approval =
-			Approval { member: stranger, signature: pair.sign(&hash).unwrap() };
+		let approval = approve(&stranger, &pair, &hash, &setup.eph_pair);
 		let sealed = setup.seal(&setup.envelope.deal_id, 1);
 		assert_eq!(
 			provision(&sealed, approval, &mut setup.state),
 			Err(ProtocolError::NotShareSetMember)
 		);
 		assert_eq!(setup.members.len(), 5);
+	}
+
+	#[test]
+	fn an_approval_made_for_another_boot_is_refused() {
+		let mut setup = setup("provision_other_boot", 1);
+		setup.provide_envelope();
+		let hash = setup
+			.state
+			.handles
+			.get_manifest_envelope()
+			.unwrap()
+			.manifest_hash();
+		let (member, pair) = &setup.members[4];
+		let other_boot = PairKey::generate().unwrap();
+		let approval = approve(member, pair, &hash, &other_boot);
+		let manifest_only = Approval {
+			member: member.clone(),
+			signature: pair
+				.sign_for(SigningPurpose::ShareSetApproval, &hash)
+				.unwrap(),
+		};
+		let sealed = setup.seal(&setup.envelope.deal_id, 4);
+		for refused in [approval, manifest_only] {
+			assert_eq!(
+				provision(&sealed, refused, &mut setup.state),
+				Err(ProtocolError::CouldNotVerifyApproval)
+			);
+		}
+		assert_eq!(setup.post(4), Ok(Some(Settled::Pivoting)));
+	}
+
+	#[test]
+	fn the_recorded_approval_carries_the_alias_the_manifest_gives() {
+		let mut setup = setup("provision_alias", 2);
+		setup.provide_envelope();
+		let mut renamed = setup.approvals[0].clone();
+		renamed.member.alias = "someone else".to_string();
+		let sealed = setup.seal(&setup.envelope.deal_id, 0);
+		assert_eq!(provision(&sealed, renamed, &mut setup.state), Ok(None));
+		let recorded = setup
+			.state
+			.handles
+			.get_manifest_envelope()
+			.unwrap()
+			.share_set_approvals()
+			.to_vec();
+		assert_eq!(recorded.len(), 1);
+		assert_eq!(recorded[0].member, setup.members[0].0);
 	}
 
 	#[test]

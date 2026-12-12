@@ -507,6 +507,58 @@ pub fn verify_attestation_doc_against_user_input(
 	Ok(())
 }
 
+/// Verify an attestation document QOS made before its enclave booted a
+/// manifest, as the genesis flow's is.
+///
+/// Checks what [`verify_attestation_doc_against_user_input`] checks, and that
+/// PCR16, PCR17 and PCR18 are unextended. PCR0 through PCR3 measure the QOS
+/// image and the instance role, not the pivot, so a pivot under the same image
+/// and role can ask the NSM for a document with any `user_data`. Booting a
+/// manifest extends all three PCRs and locks them before the pivot starts, and
+/// nothing but QOS runs before that, so a document that leaves them unextended
+/// carries `user_data` QOS itself chose.
+///
+/// A PCR the document does not list counts as unextended: the NSM lists the
+/// locked PCRs, and these three are locked only by the boot that extends them.
+///
+/// # Errors
+///
+/// Returns [`AttestError::ManifestCommitmentPcrExtended`] when one of the
+/// three PCRs is set, and otherwise as
+/// [`verify_attestation_doc_against_user_input`].
+pub fn verify_attestation_doc_before_manifest_boot(
+	attestation_doc: &AttestationDoc,
+	user_data: &[u8],
+	pcr0: &[u8],
+	pcr1: &[u8],
+	pcr2: &[u8],
+	pcr3: &[u8],
+) -> Result<(), AttestError> {
+	verify_attestation_doc_against_user_input(
+		attestation_doc,
+		user_data,
+		pcr0,
+		pcr1,
+		pcr2,
+		pcr3,
+	)?;
+	for index in [
+		SETUP_MANIFEST_COMMITMENT_PCR_INDEX,
+		LIVE_MANIFEST_COMMITMENT_PCR_INDEX,
+		MANIFEST_ONLY_COMMITMENT_PCR_INDEX,
+	] {
+		let extended =
+			attestation_doc.pcrs.get(&usize::from(index)).is_some_and(|pcr| {
+				pcr.as_ref() != MANIFEST_COMMITMENT_INITIAL_PCR.as_slice()
+			});
+		if extended {
+			return Err(AttestError::ManifestCommitmentPcrExtended { index });
+		}
+	}
+
+	Ok(())
+}
+
 /// Extract the DER encoded `AttestationDoc` from the nitro secure module
 /// (nsm) provided COSE Sign1 structure.
 ///

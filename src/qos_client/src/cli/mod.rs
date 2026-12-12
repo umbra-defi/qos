@@ -35,6 +35,7 @@ const UNSAFE_SKIP_ATTESTATION: &str = "unsafe-skip-attestation";
 const APP_KEY_MINTER_PATH: &str = "app-key-minter-path";
 const NO_QUORUM_KEY: &str = "no-quorum-key";
 const ORDER_PATH: &str = "order-path";
+const EXPIRES_AT_MS: &str = "expires-at-ms";
 const ENCRYPTED_APP_KEY_PATH: &str = "encrypted-app-key-path";
 const UNSAFE_EPH_PATH_OVERRIDE: &str = "unsafe-eph-path-override";
 const ENDPOINT_BASE_PATH: &str = "endpoint-base-path";
@@ -336,6 +337,13 @@ impl Command {
 		Token::new(ORDER_PATH, "Path to a hex app key mint order signature.")
 			.takes_value(true)
 			.required(true)
+	}
+	fn expires_at_ms_token() -> Token {
+		Token::new(
+			EXPIRES_AT_MS,
+			"When the mint order expires, in milliseconds since the Unix epoch. Defaults to ten minutes from now; the enclave refuses an order more than an hour ahead of its clock.",
+		)
+		.takes_value(true)
 	}
 	fn encrypted_app_key_path_token() -> Token {
 		Token::new(
@@ -941,6 +949,8 @@ impl Command {
 			.token(Self::attestation_doc_path_token())
 			.token(Self::master_seed_path_token())
 			.token(Self::order_path_token())
+			.token(Self::unsafe_skip_attestation_token())
+			.token(Self::expires_at_ms_token())
 	}
 
 	fn mint_app_key() -> Parser {
@@ -1433,6 +1443,14 @@ impl ClientOpts {
 
 	fn order_path(&self) -> String {
 		self.parsed.single(ORDER_PATH).expect("Missing `--order-path`").clone()
+	}
+
+	fn expires_at_ms(&self) -> Option<u64> {
+		self.parsed.single(EXPIRES_AT_MS).map(|ms| {
+			ms.parse().expect(
+				"`--expires-at-ms` is milliseconds since the Unix epoch",
+			)
+		})
 	}
 
 	fn encrypted_app_key_path(&self) -> String {
@@ -1988,6 +2006,8 @@ mod handlers {
 			opts.attestation_doc_path(),
 			opts.master_seed_path(),
 			opts.order_path(),
+			opts.unsafe_skip_attestation(),
+			opts.expires_at_ms(),
 		) {
 			println!("Error: {e:?}");
 			std::process::exit(1);

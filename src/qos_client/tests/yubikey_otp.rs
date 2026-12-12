@@ -10,7 +10,11 @@ const QOS_CLIENT_PATH: &str =
 const STAND_IN_DEVICE: &str = "printf '%s' {challenge} | cut -c1-40";
 
 fn qos_client(args: &[&str]) -> std::process::Output {
-	Command::new(QOS_CLIENT_PATH).args(args).output().unwrap()
+	Command::new(QOS_CLIENT_PATH)
+		.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
+		.args(args)
+		.output()
+		.unwrap()
 }
 
 #[test]

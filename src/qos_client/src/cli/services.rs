@@ -26,16 +26,19 @@ use qos_core::protocol::{
 		envelope::{QuorumKeyEnvelope, encode_shard, seal_quorum_key},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
+		provision::share_set_approval_message,
 	},
 };
 use qos_crypto::{sha_256, sha_384, sha_512};
-use qos_hybrid::{HybridError, PairKey, PairPublic, TripletKey, TripletPublic};
+use qos_hybrid::{
+	HybridError, PairKey, PairPublic, SigningPurpose, TripletKey, TripletPublic,
+};
 use qos_nsm::{
 	nitro::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
 		cert_from_pem, unsafe_attestation_doc_from_der,
 		verify_attestation_doc_against_manifest_setup,
-		verify_attestation_doc_against_user_input,
+		verify_attestation_doc_before_manifest_boot,
 	},
 	types::NsmResponse,
 };
@@ -54,6 +57,8 @@ const QUORUM_THRESHOLD_FILE: &str = "quorum_threshold";
 const DR_WRAPPED_QUORUM_KEY: &str = "dr_wrapped_quorum_key";
 const PCRS_PATH: &str = "aws-x86_64.pcrs";
 const GENESIS_DR_ARTIFACTS: &str = "genesis_dr_artifacts";
+/// How long a mint order stays valid when no expiry is given: ten minutes.
+const DEFAULT_MINT_ORDER_VALIDITY_MS: u64 = 10 * 60 * 1000;
 
 const DANGEROUS_DEV_BOOT_MEMBER: &str = "DANGEROUS_DEV_BOOT_MEMBER";
 const DANGEROUS_DEV_BOOT_NAMESPACE: &str =
@@ -172,6 +177,9 @@ pub enum Error {
 	ManifestNamesNoAppKeyMinter,
 	/// The master seed is not the manifest's app key minter.
 	NotTheAppKeyMinter,
+	/// An app key mint order file is not a signature, a public key and an
+	/// expiry, one per line.
+	InvalidMintOrder(String),
 	/// Failed to construct a manifest from the supplied configuration.
 	ManifestBuilder(ManifestBuilderError),
 	/// The manifest schema is not supported by this client operation.
@@ -339,13 +347,26 @@ impl PairOrYubi {
 		}
 	}
 
-	/// Sign the payload.
+	/// Sign the payload as a [`SigningPurpose::Message`].
 	///
 	/// # Errors
 	///
 	/// Returns [`Error`] if signing fails.
 	pub fn sign(&mut self, data: &[u8]) -> Result<Vec<u8>, Error> {
-		self.pair().sign(data).map_err(Into::into)
+		self.sign_for(SigningPurpose::Message, data)
+	}
+
+	/// Sign the payload for `purpose`.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error`] if signing fails.
+	pub fn sign_for(
+		&mut self,
+		purpose: SigningPurpose,
+		data: &[u8],
+	) -> Result<Vec<u8>, Error> {
+		self.pair().sign_for(purpose, data).map_err(Into::into)
 	}
 
 	/// Decrypt the payload.
@@ -514,7 +535,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
 		let user_data = &genesis_output.qos_hash();
-		verify_attestation_doc_against_user_input(
+		verify_attestation_doc_before_manifest_boot(
 			&attestation_doc,
 			user_data,
 			&qos_pcrs.pcr0,
@@ -711,7 +732,7 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
 		let user_data = &genesis_output.qos_hash();
-		verify_attestation_doc_against_user_input(
+		verify_attestation_doc_before_manifest_boot(
 			&attestation_doc,
 			user_data,
 			&qos_pcrs.pcr0,
@@ -1128,8 +1149,10 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 		drop(prompter);
 	}
 
+	let manifest_hash = manifest.manifest_hash();
 	let approval = Approval {
-		signature: pair.sign(&manifest.manifest_hash())?,
+		signature: pair
+			.sign_for(SigningPurpose::ManifestApproval, &manifest_hash)?,
 		member: QuorumMember {
 			pub_key: pair.public_key_bytes()?,
 			alias: alias.clone(),
@@ -1619,13 +1642,24 @@ pub(crate) fn inject_key<P: AsRef<Path>>(
 /// attestation document is at `attestation_doc_path` to mint the app key of
 /// the manifest in `manifest_envelope_path`, and write it as hex.
 ///
-/// The order names the boot's setup ephemeral key, checked against the
-/// document's binding, so it mints on that boot only.
+/// The minter signs only for a boot it has checked: the document must chain
+/// to the AWS root, carry the manifest's PCR0 to PCR3, attest the manifest
+/// hash with the setup commitment, and bind the ephemeral key beside it, and
+/// the envelope's manifest approvals must meet the manifest set's threshold.
+/// `unsafe_skip_attestation` skips the document checks, for mock enclaves.
+///
+/// The order names the boot's setup ephemeral key, so it mints on that boot
+/// only, and expires at `expires_at_ms`, by default ten minutes from now; the
+/// enclave refuses an order further than
+/// [`qos_core::protocol::services::app_key::MAX_MINT_ORDER_LIFETIME_MS`]
+/// ahead of its clock.
 pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 	manifest_envelope_path: P,
 	attestation_doc_path: P,
 	master_seed_path: P,
 	order_path: P,
+	unsafe_skip_attestation: bool,
+	expires_at_ms: Option<u64>,
 ) -> Result<(), Error> {
 	let manifest_envelope =
 		read_manifest_envelope_compat(manifest_envelope_path)?;
@@ -1638,23 +1672,56 @@ pub(crate) fn sign_app_key_mint_order<P: AsRef<Path>>(
 		return Err(Error::NotTheAppKeyMinter);
 	}
 
+	manifest_envelope.check_approvals()?;
+
 	let cose_sign1 = fs::read(attestation_doc_path.as_ref())
 		.map_err(Error::FailedToReadAttestationDoc)?;
-	let attestation_doc =
-		qos_nsm::nitro::unsafe_attestation_doc_from_der(&cose_sign1)?;
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.unwrap_or_default();
+	let attestation_doc = if unsafe_skip_attestation {
+		println!("**WARNING:** Skipping attestation document verification.");
+		unsafe_attestation_doc_from_der(&cose_sign1)?
+	} else {
+		let attestation_doc = attestation_doc_from_der(
+			&cose_sign1,
+			&cert_from_pem(AWS_ROOT_CERT_PEM)?,
+			now.as_secs(),
+		)?;
+		let manifest = manifest_envelope.clone().manifest();
+		verify_attestation_doc_against_manifest_setup(
+			&attestation_doc,
+			ManifestAttestationInput {
+				manifest_hash: &manifest_envelope.manifest_hash(),
+				pcr0: &manifest.enclave().pcr0,
+				pcr1: &manifest.enclave().pcr1,
+				pcr2: &manifest.enclave().pcr2,
+				pcr3: &manifest.enclave().pcr3,
+			},
+		)?;
+		attestation_doc
+	};
 	let ephemeral_key = attested_ephemeral_key(
 		&attestation_doc,
 		&read_ephemeral_public_key(&attestation_doc_path)?,
 	)?;
 
-	let order = minter_pair.sign(&app_key_mint_order_message(
-		&manifest_envelope.manifest_hash(),
-		&ephemeral_key.attestation_binding(),
-	))?;
+	let now_ms = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+	let expires_at_ms = expires_at_ms.unwrap_or_else(|| {
+		now_ms.saturating_add(DEFAULT_MINT_ORDER_VALIDITY_MS)
+	});
+	let order = minter_pair.sign_for(
+		SigningPurpose::AppKeyMintOrder,
+		&app_key_mint_order_message(
+			&manifest_envelope.manifest_hash(),
+			&ephemeral_key.attestation_binding(),
+			expires_at_ms,
+		),
+	)?;
 	write_with_msg(
 		order_path.as_ref(),
 		format!(
-			"{}\n{}\n",
+			"{}\n{}\n{expires_at_ms}\n",
 			qos_hex::encode(&order),
 			qos_hex::encode(&minter_public_key)
 		)
@@ -1676,12 +1743,21 @@ pub(crate) fn mint_app_key<P: AsRef<Path>>(
 			error: e.to_string(),
 		}
 	})?;
-	// The order file holds the signature, then the minter's public key.
+	// The order file holds the signature, the minter's public key, then the
+	// expiry in milliseconds since the Unix epoch.
 	let mut lines = order.lines().map(str::trim);
 	let order_signature = qos_hex::decode(lines.next().unwrap_or_default())?;
 	let minter_public_key = qos_hex::decode(lines.next().unwrap_or_default())?;
-	let req =
-		ProtocolMsg::MintAppKeyRequest { order_signature, minter_public_key };
+	let expires_at_ms = lines
+		.next()
+		.unwrap_or_default()
+		.parse::<u64>()
+		.map_err(|e| Error::InvalidMintOrder(format!("expiry: {e}")))?;
+	let req = ProtocolMsg::MintAppKeyRequest {
+		order_signature,
+		minter_public_key,
+		expires_at_ms,
+	};
 
 	match request::post(uri, &req).unwrap() {
 		ProtocolMsg::MintAppKeyResponse => println!("App key minted."),
@@ -2015,7 +2091,13 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 
 	let approval = serde_json::to_vec(&Approval {
 		signature: pair
-			.sign(&manifest_envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ShareSetApproval,
+				&share_set_approval_message(
+					&manifest_envelope.manifest_hash(),
+					&eph_pub.attestation_binding(),
+				),
+			)
 			.expect("Failed to sign"),
 		member,
 	})
@@ -2078,6 +2160,27 @@ fn proxy_re_encrypt_share_programmatic_verifications(
 	true
 }
 
+/// The alias the manifest set gives each manifest set approver, found by the
+/// approver's key: the alias an approval carries is not signed, so whoever
+/// assembled the envelope could have written any name there.
+fn approver_aliases(
+	manifest_envelope: &VersionedManifestEnvelope,
+) -> Vec<String> {
+	let manifest = manifest_envelope.clone().manifest();
+	let manifest_set = manifest.manifest_set().ok();
+	manifest_envelope
+		.manifest_set_approvals()
+		.iter()
+		.map(|approval| {
+			manifest_set
+				.as_ref()
+				.and_then(|set| set.alias_of(&approval.member))
+				.unwrap_or("(not a member of the manifest set)")
+				.to_string()
+		})
+		.collect()
+}
+
 fn proxy_re_encrypt_share_human_verifications<R, W>(
 	manifest_envelope: &VersionedManifestEnvelope,
 	pcr3_preimage: &str,
@@ -2122,12 +2225,9 @@ where
 	}
 
 	{
-		let mut approvers = manifest_envelope
-			.manifest_set_approvals()
-			.iter()
-			.cloned()
-			.map(|m| m.member.alias)
-			.map(|a| format!("\talias: {a}"))
+		let mut approvers = approver_aliases(manifest_envelope)
+			.into_iter()
+			.map(|alias| format!("\talias: {alias}"))
 			.collect::<Vec<_>>();
 		approvers.sort();
 		let approvers = approvers.join("\n");
@@ -2484,7 +2584,10 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 			share_set_approvals: vec![],
 		});
 		let signature = quorum_pair
-			.sign(&envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ManifestApproval,
+				&envelope.manifest_hash(),
+			)
 			.expect("Failed to sign");
 		if let VersionedManifestEnvelope::V2(v2) = &mut envelope {
 			v2.manifest_set_approvals
@@ -2534,7 +2637,13 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	// is satisfied by it
 	let approval = Approval {
 		signature: quorum_pair
-			.sign(&manifest_envelope.manifest_hash())
+			.sign_for(
+				SigningPurpose::ShareSetApproval,
+				&share_set_approval_message(
+					&manifest_envelope.manifest_hash(),
+					&eph_pub.attestation_binding(),
+				),
+			)
 			.expect("Failed to sign"),
 		member,
 	};
@@ -2910,7 +3019,13 @@ fn find_approvals<P: AsRef<Path>>(
 			let pub_key = TripletPublic::from_bytes(&approval.member.pub_key)
 				.expect("Failed to interpret pub key");
 			assert!(
-				pub_key.verify(&manifest_hash, &approval.signature).is_ok(),
+				pub_key
+					.verify_for(
+						SigningPurpose::ManifestApproval,
+						&manifest_hash,
+						&approval.signature
+					)
+					.is_ok(),
 				"Approval signature could not be verified against manifest"
 			);
 
@@ -3144,18 +3259,24 @@ fn write_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 	println!("{item_name} written to: {path_str}");
 }
 
+/// Write a transient plaintext key to `path`, which must be on a RAM-backed
+/// volume and not a symbolic link (see [`crate::ram_volume`]).
 fn write_secret_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 	if let Err(refusal) = crate::ram_volume::admit_file(path) {
 		let path_str = path.as_os_str().to_string_lossy();
 		panic!("Refusing to write {item_name} to {path_str}: {refusal}");
 	}
-	write_key_file_with_msg(path, buf, item_name);
+	write_owner_only(path, buf, item_name, nix::libc::O_NOFOLLOW);
 }
 
 /// Write `buf` to `path` readable by its owner only, wherever `path` is: for
 /// a file-held key meant to outlive the session, such as an operator's
 /// identity seed.
 fn write_key_file_with_msg(path: &Path, buf: &[u8], item_name: &str) {
+	write_owner_only(path, buf, item_name, 0);
+}
+
+fn write_owner_only(path: &Path, buf: &[u8], item_name: &str, open_flags: i32) {
 	use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 	let path_str = path.as_os_str().to_string_lossy();
@@ -3164,6 +3285,7 @@ fn write_key_file_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 		.create(true)
 		.truncate(true)
 		.mode(0o600)
+		.custom_flags(open_flags)
 		.open(path)
 		.and_then(|mut file| {
 			file.set_permissions(fs::Permissions::from_mode(0o600))?;
@@ -3231,7 +3353,7 @@ mod tests {
 			ShareSetV2, VersionedManifest, VersionedManifestEnvelope,
 		},
 	};
-	use qos_hybrid::{TripletKey, TripletPublic};
+	use qos_hybrid::{SigningPurpose, TripletKey, TripletPublic};
 	use qos_nsm::nitro::{AWS_ROOT_CERT_PEM, cert_from_pem};
 	use qos_test_primitives::PathWrapper;
 
@@ -3317,7 +3439,12 @@ mod tests {
 					members.iter(),
 				)
 				.map(|(pair, member)| Approval {
-					signature: pair.sign(&manifest_v1.qos_hash()).unwrap(),
+					signature: pair
+						.sign_for(
+							SigningPurpose::ManifestApproval,
+							&manifest_v1.qos_hash(),
+						)
+						.unwrap(),
 					member: member.clone(),
 				})
 				.collect(),
@@ -4068,7 +4195,9 @@ mod tests {
 						&manifest_set.members,
 					)
 					.map(|(pair, member)| Approval {
-						signature: pair.sign(&hash).unwrap(),
+						signature: pair
+							.sign_for(SigningPurpose::ManifestApproval, &hash)
+							.unwrap(),
 						member: member.clone(),
 					})
 					.collect(),

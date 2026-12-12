@@ -514,6 +514,11 @@ fn boot_old_enclave(
 				MINTER_SECRET_PATH,
 				"--order-path",
 				MINT_ORDER_PATH,
+				"--unsafe-skip-attestation",
+				"--expires-at-ms",
+				&(qos_nsm::mock::MOCK_ATTESTATION_DOC_TIMESTAMP
+					+ 10 * 60 * 1000)
+					.to_string(),
 			])
 			.spawn()
 			.unwrap()

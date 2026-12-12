@@ -24,6 +24,7 @@ fn hybrid_sign_verify_roundtrip() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("hybrid-sign")
 			.arg("--payload-path")
 			.arg(payload_path)
@@ -47,6 +48,7 @@ fn hybrid_sign_verify_roundtrip() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("hybrid-verify")
 			.arg("--payload-path")
 			.arg(payload_path)
@@ -78,6 +80,7 @@ fn hybrid_asymmetric_encrypt_decrypt_roundtrip() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("hybrid-asymmetric-encrypt")
 			.arg("--plaintext-path")
 			.arg(plaintext_input_path)
@@ -98,6 +101,7 @@ fn hybrid_asymmetric_encrypt_decrypt_roundtrip() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("hybrid-asymmetric-decrypt")
 			.arg("--plaintext-path")
 			.arg(plaintext_output_path)
@@ -119,6 +123,7 @@ fn hybrid_asymmetric_encrypt_decrypt_roundtrip() {
 		"/tmp/hybrid_asymmetric_encrypt_decrypt_roundtrip/plaintext_output";
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("hybrid-asymmetric-decrypt")
 			.arg("--plaintext-path")
 			.arg(hex_plaintext_output_path)

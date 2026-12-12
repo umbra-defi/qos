@@ -21,6 +21,7 @@ fn shamir_commands_work() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("shamir-split")
 			.arg("--secret-path")
 			.arg(secret_path)
@@ -50,6 +51,7 @@ fn shamir_commands_work() {
 
 	assert!(
 		Command::new(QOS_CLIENT_PATH)
+			.env(qos_client::ram_volume::TEST_ONLY_ALLOW_DISK, "1")
 			.arg("shamir-reconstruct")
 			.arg("--share")
 			.arg(share1)

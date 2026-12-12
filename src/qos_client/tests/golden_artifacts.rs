@@ -17,7 +17,7 @@ const MANIFEST_BORSH_SHA256_HEX: &str =
 	"27c69707791cff43cb88742473348246b1104a9e458383ac71c7e07938d5338c";
 const MANIFEST_ENVELOPE_BORSH_LEN: usize = 94125;
 const MANIFEST_ENVELOPE_BORSH_SHA256_HEX: &str =
-	"572a3c586f7366462c53122974893f09770a8709f6a760461f50ae9d422f6855";
+	"26d52760c5fdf7735ecf061d58e968e5c2faaeedf6c4f70f57293171581289ef";
 const MANIFEST_V0_BORSH_LEN: usize = 47810;
 const MANIFEST_V0_BORSH_SHA256_HEX: &str =
 	"ca10f99df86c8830b087a24e2d99432cf14606cb2113470b355c11a2a2c11e3a";
@@ -458,7 +458,8 @@ fn golden_manifest_approval_and_envelope_raw_bytes() {
 		manifest_dir.join("tests/mock/primary.pub"),
 	)
 	.unwrap()
-	.verify(
+	.verify_for(
+		qos_hybrid::SigningPurpose::ManifestApproval,
 		&qos_crypto::sha_256(
 			&std::fs::read(&fixture.manifest_borsh_path).unwrap(),
 		),
@@ -598,7 +599,15 @@ fn v2_commands_generate_approve_and_envelope_use_json_hash() {
 		serde_json::from_slice(&std::fs::read(&fixture.approval_path).unwrap())
 			.unwrap();
 	let pub_key = TripletPublic::from_bytes(&approval.member.pub_key).unwrap();
-	assert!(pub_key.verify(&manifest_hash, &approval.signature).is_ok());
+	assert!(
+		pub_key
+			.verify_for(
+				qos_hybrid::SigningPurpose::ManifestApproval,
+				&manifest_hash,
+				&approval.signature
+			)
+			.is_ok()
+	);
 
 	assert_success(&run_qos_client([
 		"generate-manifest-envelope",
@@ -618,7 +627,11 @@ fn v2_commands_generate_approve_and_envelope_use_json_hash() {
 			&envelope.manifest_set_approvals[0].member.pub_key
 		)
 		.unwrap()
-		.verify(&manifest_hash, &envelope.manifest_set_approvals[0].signature)
+		.verify_for(
+			qos_hybrid::SigningPurpose::ManifestApproval,
+			&manifest_hash,
+			&envelope.manifest_set_approvals[0].signature,
+		)
 		.is_ok()
 	);
 }

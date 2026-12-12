@@ -95,17 +95,33 @@ whose minter differs from the one they hold.
   Quorum Key in memory, unwritten, and waits in `WaitingForAppKey`. That happens
   after shares are posted, and after a key forward from an enclave of another
   manifest.
-- The minter orders exactly one waiting boot to mint: it signs
-  `"qos_app_key_mint_order_v1" || manifest_hash || setup_ephemeral_binding`
+- The minter orders exactly one waiting boot to mint: it signs, as an app key
+  mint order,
+  `"qos_app_key_mint_order_v1" || manifest_hash || setup_ephemeral_binding || expires_at_ms`
   (`qos_client sign-app-key-mint-order`), and the boot checks the signature
   against the manifest's minter before minting (`mint-app-key`). The order names
   the boot's setup Ephemeral Key, which is fresh per boot, so it cannot be
   replayed to another boot; the host cannot mint without the minter.
+  `sign-app-key-mint-order` signs only after checking the boot's attestation
+  document (AWS chain, PCR0 to PCR3, the setup commitment to the manifest hash,
+  the Ephemeral Key binding) and the manifest approvals.
+- The expiry is 8 bytes big-endian, milliseconds since the Unix epoch, ten
+  minutes ahead by default (`--expires-at-ms` sets it). The boot refuses an
+  order its own clock reads as expired, or one expiring more than an hour ahead,
+  so an order a host holds back stops working.
 - Every other boot of the manifest receives the App Key from an enclave of the
   same manifest, sealed to its setup Ephemeral Key and attested by the sender:
   carried with a key forward (see [Key Forward](key_forward.md)), or, for a boot
   already waiting, through `export-app-key` and `inject-app-key`.
 - A refused order or App Key leaves the boot waiting, so a valid one can follow.
+- A sealed App Key is vouched for by the sender's attestation document alone,
+  whose `user_data` binds the ciphertext and whose `public_key` is empty. Any
+  process inside an enclave of the manifest can ask the NSM for a document, so
+  **a pivot must never attest caller-chosen bytes as `user_data`**: a pivot that
+  does lets whoever chooses them hand another boot an App Key they know. The
+  receiving boot refuses a document that carries a `public_key`, which closes
+  the case of a pivot that attests with one, but not that of a pivot that
+  attests arbitrary `user_data` without one.
 - It is never split into shares or wrapped to the disaster-recovery key, so no
   share threshold or key holder can rebuild it.
 

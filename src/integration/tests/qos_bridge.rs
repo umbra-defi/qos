@@ -335,7 +335,11 @@ async fn qos_bridge_works() {
 		assert!(
 			personal_pair
 				.public_key()
-				.verify(&manifest.manifest_hash(), &approval.signature)
+				.verify_for(
+					qos_hybrid::SigningPurpose::ManifestApproval,
+					&manifest.manifest_hash(),
+					&approval.signature,
+				)
 				.is_ok(),
 			"the approval must be this member signing the manifest hash"
 		);

@@ -26,6 +26,40 @@ code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release
   features on: AES-GCM key schedules, GHASH keys, HMAC and SHA-2 state are wiped on drop. Ported
   from upstream tkhq/qos 0.17.0. `umbra_qos_hybrid_crypto` stays on aes-gcm 0.10 and sha2 0.10
   as a verbatim copy of nimbus-core's hybrid-crypto.
+- Each protocol statement signs under its own domain (`SigningPurpose`): manifest approvals
+  (`qos_hybrid/v2/signature/manifest-approval`), share set approvals (`.../share-set-approval`),
+  app key mint orders (`.../app-key-mint-order`) and forwarded quorum keys
+  (`.../quorum-key-forward`). `sign` and `verify` keep `qos_hybrid/v2/signature` for anything a
+  caller hands a key, so `hybrid-sign`, `yubikey-sign` and application signatures can no longer
+  pass as a protocol statement. Approvals, orders and forwards signed before this do not verify.
+- A share set approval signs `share_set_approval_message`: a domain, the manifest hash and the
+  boot's setup ephemeral key binding, so it cannot be replayed to another boot. The enclave
+  records the alias the manifest gives the holder, not the one the poster sent.
+- An app key mint order signs an expiry as well, 8 bytes big-endian milliseconds, carried in
+  `MintAppKeyRequest.expires_at_ms` and as a third line of the order file. The enclave refuses
+  an order its NSM clock reads as expired or more than an hour ahead (`AppKeyMintOrderExpiry`,
+  now the last `ProtocolError` variant). `sign-app-key-mint-order` defaults to ten minutes and
+  takes `--expires-at-ms`.
+
+### Security
+- A Borsh `ShareGroup` nested deeper than the holder tree's depth limit is refused while it is
+  decoded, so a genesis request cannot overflow the enclave's stack.
+- `boot-genesis` and `after-genesis` refuse a genesis attestation document whose manifest
+  commitment PCRs (16 to 18) are extended, which only a booted manifest's enclave produces.
+- A refused boot instruction or forwarded key leaves the enclave in the phase it was in, and a
+  boot that fails after its PCRs are locked or its keys are being written ends unrecoverable,
+  instead of waiting for a request it can no longer serve.
+- `sign-app-key-mint-order` verifies the boot's attestation document (AWS chain, PCR0 to PCR3,
+  setup commitment, ephemeral key binding) and the manifest approvals before signing;
+  `--unsafe-skip-attestation` skips the document checks for mock enclaves.
+- `proxy-re-encrypt-share` shows the manifest set's aliases for the manifest approvers.
+- A boot refuses an app key transfer document that carries a public key. A pivot must never
+  attest caller-chosen bytes as `user_data` (docs/enclave_keys.md).
+- Shamir shares, reconstructed secrets, decrypted plaintexts and the passphrase file must be on
+  a RAM-backed volume in every build, never through a symbolic link; only a debug build with
+  `QOS_CLIENT_TEST_ONLY_ALLOW_DISK_SECRETS=1` writes them to disk. `generate-file-key` still
+  writes where asked.
+- KMAC256 key buffers, P-521 scalar candidates and the ECDSA nonce are wiped after use.
 
 ## [0.22.0](https://github.com/umbra-defi/qos/compare/umbra-v0.21.0...umbra-v0.22.0) - 2026-12-07
 
