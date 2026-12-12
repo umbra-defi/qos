@@ -69,10 +69,13 @@ passphrase beside either.
 
 Every command prompts for the passphrase without echo. A script can pass
 `--yubikey-passphrase-path <file>` instead. The file must sit on a RAM-backed
-volume: a release build of `qos_client` refuses any other, and names how to make
-one (an HFS+ `ram://` disk on macOS, a tmpfs or ramfs on Linux). The same rule
-covers every plaintext key `qos_client` writes: master seeds, Shamir shares,
-reconstructed secrets and decrypted plaintexts.
+volume: `qos_client` refuses any other, and names how to make one (an HFS+
+`ram://` disk on macOS, a tmpfs or ramfs on Linux). The same rule covers every
+transient plaintext secret `qos_client` writes: Shamir shares, reconstructed
+secrets and decrypted plaintexts, none of which it writes through a symbolic
+link. It does not cover a file-held key from `generate-file-key`, an operator's
+identity meant to outlive the session, which is written where asked, readable
+by its owner only.
 
 ## 3: Use the key
 

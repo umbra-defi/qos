@@ -1,9 +1,9 @@
-//! Decides whether a directory sits on a RAM-backed volume, the only place a
-//! release build of `qos_client` writes a transient plaintext key: a Shamir
-//! share, a reconstructed secret, a decrypted plaintext. It also holds the
-//! `YubiKey` member passphrase file. A file-held key from `generate-file-key`
-//! is the operator's identity and is written wherever it is asked to be, with
-//! owner-only permissions. On macOS a volume counts when `hdiutil`
+//! Decides whether a directory sits on a RAM-backed volume, the only place
+//! `qos_client` writes a transient plaintext key: a Shamir share, a
+//! reconstructed secret, a decrypted plaintext. It also holds the `YubiKey`
+//! member passphrase file. A file-held key from `generate-file-key` is the
+//! operator's identity, meant to outlive the session, and is written wherever
+//! it is asked to be, with owner-only permissions. On macOS a volume counts when `hdiutil`
 //! reports it as part of a `ram://` disk image, and on Linux when it is tmpfs
 //! or ramfs. A refusal prints how to make one.
 //!
@@ -11,30 +11,53 @@
 
 use std::path::Path;
 
-/// Admits `dir` as the target of a plaintext key: a release build refuses it
-/// unless it is RAM-backed, naming how to make a RAM disk; a debug build, which
-/// the tests run against `/tmp`, warns and writes anyway.
+/// The environment variable that, set to `1` in a debug build, lets the
+/// tests write plaintext keys to `/tmp`. A release build ignores it.
+pub const TEST_ONLY_ALLOW_DISK: &str =
+	"QOS_CLIENT_TEST_ONLY_ALLOW_DISK_SECRETS";
+
+/// Admits `dir` as the target of a plaintext key: refuses it unless it is
+/// RAM-backed, naming how to make a RAM disk. Only a debug build with
+/// [`TEST_ONLY_ALLOW_DISK`] set to `1` warns and writes anyway.
 ///
 /// # Errors
 ///
-/// Returns the refusal in a release build.
+/// Returns the refusal.
 pub fn admit(dir: &Path) -> Result<(), String> {
 	match require(dir) {
 		Ok(()) => Ok(()),
-		Err(refusal) if cfg!(debug_assertions) => {
-			eprintln!("WARNING (debug build only): {refusal}");
+		Err(refusal) if test_only_disk_allowed() => {
+			eprintln!(
+				"WARNING (debug build, {TEST_ONLY_ALLOW_DISK}=1): {refusal}"
+			);
 			Ok(())
 		}
 		Err(refusal) => Err(refusal),
 	}
 }
 
-/// Admits the directory holding the file at `path`, as [`admit`] does.
+fn test_only_disk_allowed() -> bool {
+	cfg!(debug_assertions)
+		&& std::env::var_os(TEST_ONLY_ALLOW_DISK)
+			.is_some_and(|value| value == "1")
+}
+
+/// Admits the directory holding the file at `path`, as [`admit`] does, and
+/// refuses a `path` that is a symbolic link, which could lead the key off the
+/// volume.
 ///
 /// # Errors
 ///
-/// Returns the refusal in a release build.
+/// Returns the refusal.
 pub fn admit_file(path: &Path) -> Result<(), String> {
+	if std::fs::symlink_metadata(path)
+		.is_ok_and(|metadata| metadata.file_type().is_symlink())
+	{
+		return Err(format!(
+			"{} is a symbolic link, which could lead a plaintext key off the RAM-backed volume",
+			path.display()
+		));
+	}
 	match path.parent() {
 		Some(dir) if !dir.as_os_str().is_empty() => admit(dir),
 		_ => admit(Path::new(".")),
@@ -201,6 +224,21 @@ fn ram_image_holds(info: &serde_json::Value, device: &str) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_symbolic_link_is_refused_whatever_it_points_to() {
+		let dir = std::env::temp_dir()
+			.join(format!("qos-ram-volume-link-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let link = dir.join("share");
+		let _ = std::fs::remove_file(&link);
+		std::os::unix::fs::symlink(dir.join("elsewhere"), &link).unwrap();
+
+		let refusal = admit_file(&link).unwrap_err();
+
+		std::fs::remove_dir_all(&dir).unwrap();
+		assert!(refusal.contains("symbolic link"), "{refusal}");
+	}
 
 	fn images() -> serde_json::Value {
 		serde_json::json!({

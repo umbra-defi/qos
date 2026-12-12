@@ -3260,18 +3260,24 @@ fn write_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 	println!("{item_name} written to: {path_str}");
 }
 
+/// Write a transient plaintext key to `path`, which must be on a RAM-backed
+/// volume and not a symbolic link (see [`crate::ram_volume`]).
 fn write_secret_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 	if let Err(refusal) = crate::ram_volume::admit_file(path) {
 		let path_str = path.as_os_str().to_string_lossy();
 		panic!("Refusing to write {item_name} to {path_str}: {refusal}");
 	}
-	write_key_file_with_msg(path, buf, item_name);
+	write_owner_only(path, buf, item_name, nix::libc::O_NOFOLLOW);
 }
 
 /// Write `buf` to `path` readable by its owner only, wherever `path` is: for
 /// a file-held key meant to outlive the session, such as an operator's
 /// identity seed.
 fn write_key_file_with_msg(path: &Path, buf: &[u8], item_name: &str) {
+	write_owner_only(path, buf, item_name, 0);
+}
+
+fn write_owner_only(path: &Path, buf: &[u8], item_name: &str, open_flags: i32) {
 	use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
 	let path_str = path.as_os_str().to_string_lossy();
@@ -3280,6 +3286,7 @@ fn write_key_file_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 		.create(true)
 		.truncate(true)
 		.mode(0o600)
+		.custom_flags(open_flags)
 		.open(path)
 		.and_then(|mut file| {
 			file.set_permissions(fs::Permissions::from_mode(0o600))?;
