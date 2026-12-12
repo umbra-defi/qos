@@ -114,6 +114,14 @@ whose minter differs from the one they hold.
   carried with a key forward (see [Key Forward](key_forward.md)), or, for a boot
   already waiting, through `export-app-key` and `inject-app-key`.
 - A refused order or App Key leaves the boot waiting, so a valid one can follow.
+- A sealed App Key is vouched for by the sender's attestation document alone,
+  whose `user_data` binds the ciphertext and whose `public_key` is empty. Any
+  process inside an enclave of the manifest can ask the NSM for a document, so
+  **a pivot must never attest caller-chosen bytes as `user_data`**: a pivot that
+  does lets whoever chooses them hand another boot an App Key they know. The
+  receiving boot refuses a document that carries a `public_key`, which closes
+  the case of a pivot that attests with one, but not that of a pivot that
+  attests arbitrary `user_data` without one.
 - It is never split into shares or wrapped to the disaster-recovery key, so no
   share threshold or key holder can rebuild it.
 

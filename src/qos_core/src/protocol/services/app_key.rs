@@ -337,6 +337,14 @@ fn receive_app_key(
 		&manifest.manifest_hash(),
 	)
 	.map_err(not_attested)?;
+	// QOS attests a sealed app key with no public key. A document carrying one
+	// was asked for by someone else in the enclave, such as its pivot.
+	if attestation_doc.public_key.is_some() {
+		return Err(ProtocolError::AppKeyTransferNotAttested(
+			"the document carries a public key, so QOS did not seal this app key"
+				.to_string(),
+		));
+	}
 
 	let bytes = ephemeral_pair.decrypt(encrypted_app_key)?;
 	let master_seed: Zeroizing<[u8; qos_hybrid::MASTER_SEED_LEN]> =
@@ -920,6 +928,55 @@ pub(super) mod test {
 
 		assert!(waiting.state.handles.get_app_key().unwrap() == app_pair);
 		assert!(waiting.state.handles.quorum_key_exists());
+	}
+
+	#[test]
+	fn a_document_carrying_a_public_key_does_not_vouch_for_an_app_key() {
+		let args = get_test_args();
+		let minter = TripletKey::generate().unwrap();
+		let envelope = v2_envelope(&args, Some(&minter), 2);
+		let hash = envelope.manifest_hash();
+		let nsm = enclave_nsm(envelope.enclave(), &hash, &args.eph_pair);
+		let peer = enclave(
+			"peer_pivot_document",
+			&envelope,
+			&PairKey::generate().unwrap(),
+			nsm,
+			Some((&args.quorum_pair, Some(&PairKey::generate().unwrap()))),
+		);
+		let known = PairKey::generate().unwrap();
+		let encrypted = args
+			.eph_pair
+			.public_key()
+			.encrypt(&known.to_master_seed()[..])
+			.unwrap();
+		let user_data = app_key_transfer_user_data(
+			&args.eph_pair.public_key().attestation_binding(),
+			&encrypted,
+		);
+		let NsmResponse::Attestation { document } =
+			peer.state.attestor.nsm_process_request(NsmRequest::Attestation {
+				user_data: Some(user_data.to_vec()),
+				nonce: None,
+				public_key: Some(b"a key the pivot chose".to_vec()),
+			})
+		else {
+			panic!("the mock NSM attests");
+		};
+		let mut waiting = enclave(
+			"pivot_document_waiting",
+			&envelope,
+			&args.eph_pair,
+			MockNsm::new(),
+			None,
+		);
+		waiting.state.set_pending_quorum_key(args.quorum_pair.clone());
+
+		assert!(matches!(
+			inject_app_key(&mut waiting.state, &encrypted, &document),
+			Err(ProtocolError::AppKeyTransferNotAttested(_))
+		));
+		assert!(waiting.state.handles.get_app_key().is_err());
 	}
 
 	#[test]
