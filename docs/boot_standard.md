@@ -161,19 +161,21 @@ Node is reachable through `qos_host`.
     ```
 
     The `share` field is the Share Holder's envelope key shard (its deal id and
-    64 bytes) re-encrypted to the Node's setup Ephemeral Key. The `approval` is the Share Holder's signature over
-    the manifest hash, plus the Share Holder member information. This approval
-    proves that the intended Share Holder intentionally provisioned a share for this
-    manifest.
+    64 bytes) re-encrypted to the Node's setup Ephemeral Key. The `approval` is the Share Holder's
+    signature, made as a share set approval, over
+    [`share_set_approval_message`](../src/qos_core/src/protocol/services/provision.rs): a domain, the
+    manifest hash and the setup Ephemeral Key's attestation binding, plus the Share Holder member
+    information. This approval proves that the intended Share Holder intentionally provisioned a
+    share for this manifest on this boot, so a host cannot replay it to another boot.
 
 6) The Node processes each `ProvisionRequest` by performing the following steps in
    [`provision`](../src/qos_core/src/protocol/services/provision.rs#L67-L148):
     1) Fetch the local Manifest Envelope written during `BootStandardRequest`.
-    1) Verify that the approval signature is valid over the manifest hash.
+    1) Verify that the approval signature is valid over the manifest hash and the Node's setup Ephemeral Key binding.
     1) Check the Share Set is a valid holder tree and that the envelope has been provided.
     1) Locate the holder whose key digests match the approver's key, and check it has not already posted.
     1) Decrypt the posted shard with the Node's setup Ephemeral Key, and reject it unless its deal id is the envelope's.
-    1) Record the Share Set approval in the local Manifest Envelope for auditability.
+    1) Record the Share Set approval in the local Manifest Envelope for auditability, with the alias the manifest gives the holder rather than the one the poster sent, which is not signed.
     1) Add the decrypted shard to the provisioning state at the holder's path. Each recorded Share Set approval corresponds to one posted encrypted shard; the Node does not separately accept a batch of Share Set approvals before shards are posted. Note the approvals are primarily for audit trail purposes.
     1) If the posted shards do not yet satisfy the holder tree, return `ProvisionResponse { reconstructed: false }`.
     1) Once they do, rebuild the envelope key bottom up, passing over bad shards with the envelope's hints and accepting only a key that matches its root commitment, then open the envelope. A failed rebuild drops the posted shards so holders can post again.

@@ -429,6 +429,15 @@ pub trait ShareHolderNode {
 			.find(|(_, holder)| **holder == wanted)
 			.map(|(path, _)| path))
 	}
+
+	/// The alias this tree gives the holder whose key is `member`'s, whatever
+	/// alias `member` itself carries, or `None` when no holder's digests match.
+	fn alias_of(&self, member: &QuorumMember) -> Option<&str> {
+		self.holder_members()
+			.into_iter()
+			.find(|holder| holder.names(member))
+			.map(|holder| holder.alias.as_str())
+	}
 }
 
 fn point<N: ShareHolderNode + ?Sized>(

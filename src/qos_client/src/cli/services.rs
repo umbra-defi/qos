@@ -26,6 +26,7 @@ use qos_core::protocol::{
 		envelope::{QuorumKeyEnvelope, encode_shard, seal_quorum_key},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
+		provision::share_set_approval_message,
 	},
 };
 use qos_crypto::{sha_256, sha_384, sha_512};
@@ -2038,7 +2039,10 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 		signature: pair
 			.sign_for(
 				SigningPurpose::ShareSetApproval,
-				&manifest_envelope.manifest_hash(),
+				&share_set_approval_message(
+					&manifest_envelope.manifest_hash(),
+					&eph_pub.attestation_binding(),
+				),
 			)
 			.expect("Failed to sign"),
 		member,
@@ -2102,6 +2106,27 @@ fn proxy_re_encrypt_share_programmatic_verifications(
 	true
 }
 
+/// The alias the manifest set gives each manifest set approver, found by the
+/// approver's key: the alias an approval carries is not signed, so whoever
+/// assembled the envelope could have written any name there.
+fn approver_aliases(
+	manifest_envelope: &VersionedManifestEnvelope,
+) -> Vec<String> {
+	let manifest = manifest_envelope.clone().manifest();
+	let manifest_set = manifest.manifest_set().ok();
+	manifest_envelope
+		.manifest_set_approvals()
+		.iter()
+		.map(|approval| {
+			manifest_set
+				.as_ref()
+				.and_then(|set| set.alias_of(&approval.member))
+				.unwrap_or("(not a member of the manifest set)")
+				.to_string()
+		})
+		.collect()
+}
+
 fn proxy_re_encrypt_share_human_verifications<R, W>(
 	manifest_envelope: &VersionedManifestEnvelope,
 	pcr3_preimage: &str,
@@ -2146,12 +2171,9 @@ where
 	}
 
 	{
-		let mut approvers = manifest_envelope
-			.manifest_set_approvals()
-			.iter()
-			.cloned()
-			.map(|m| m.member.alias)
-			.map(|a| format!("\talias: {a}"))
+		let mut approvers = approver_aliases(manifest_envelope)
+			.into_iter()
+			.map(|alias| format!("\talias: {alias}"))
 			.collect::<Vec<_>>();
 		approvers.sort();
 		let approvers = approvers.join("\n");
@@ -2563,7 +2585,10 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 		signature: quorum_pair
 			.sign_for(
 				SigningPurpose::ShareSetApproval,
-				&manifest_envelope.manifest_hash(),
+				&share_set_approval_message(
+					&manifest_envelope.manifest_hash(),
+					&eph_pub.attestation_binding(),
+				),
 			)
 			.expect("Failed to sign"),
 		member,
