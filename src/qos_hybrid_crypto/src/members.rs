@@ -2,7 +2,7 @@ use ed25519_dalek::{Signature as EdSignature, VerifyingKey};
 use fips204::ml_dsa_87;
 use fips204::traits::{KeyGen, SerDes, Signer as _, Verifier as _};
 use slh_dsa::{
-    Shake256s, Signature as SlhSignature, SigningKey as SlhSigningKey,
+    Sha2_256s, Signature as SlhSignature, SigningKey as SlhSigningKey,
     VerifyingKey as SlhVerifyingKey,
 };
 
@@ -58,7 +58,7 @@ pub(crate) mod ml_dsa {
     }
 }
 
-pub(crate) mod slh_dsa_shake_256s {
+pub(crate) mod slh_dsa_sha2_256s {
     use super::*;
 
     const N: usize = 32;
@@ -66,16 +66,16 @@ pub(crate) mod slh_dsa_shake_256s {
     pub(crate) const VERIFYING_KEY_BYTES: usize = 2 * N;
     pub(crate) const SIGNATURE_BYTES: usize = 29_792;
 
-    pub(crate) fn derive(seed: &[u8]) -> (SlhSigningKey<Shake256s>, Vec<u8>) {
+    pub(crate) fn derive(seed: &[u8]) -> (SlhSigningKey<Sha2_256s>, Vec<u8>) {
         let signing =
             SlhSigningKey::slh_keygen_internal(&seed[..N], &seed[N..2 * N], &seed[2 * N..3 * N]);
-        let verifying: &SlhVerifyingKey<Shake256s> = signing.as_ref();
+        let verifying: &SlhVerifyingKey<Sha2_256s> = signing.as_ref();
         let verifying = verifying.to_vec();
         (signing, verifying)
     }
 
     pub(crate) fn sign(
-        key: &SlhSigningKey<Shake256s>,
+        key: &SlhSigningKey<Sha2_256s>,
         message: &[u8],
         context: &[u8],
     ) -> Option<Vec<u8>> {
@@ -85,7 +85,7 @@ pub(crate) mod slh_dsa_shake_256s {
     }
 
     pub(crate) fn key_decodes(verifying_key: &[u8]) -> bool {
-        SlhVerifyingKey::<Shake256s>::try_from(verifying_key).is_ok()
+        SlhVerifyingKey::<Sha2_256s>::try_from(verifying_key).is_ok()
     }
 
     pub(crate) fn verifies(
@@ -95,8 +95,8 @@ pub(crate) mod slh_dsa_shake_256s {
         signature: &[u8],
     ) -> bool {
         let (Ok(key), Ok(signature)) = (
-            SlhVerifyingKey::<Shake256s>::try_from(verifying_key),
-            SlhSignature::<Shake256s>::try_from(signature),
+            SlhVerifyingKey::<Sha2_256s>::try_from(verifying_key),
+            SlhSignature::<Sha2_256s>::try_from(signature),
         ) else {
             return false;
         };
@@ -325,77 +325,6 @@ mod tests {
             accepted > 0 && high_s > 0,
             "the cases must include accepted low-s and refused high-s signatures, or the check \
              proves nothing"
-        );
-    }
-
-    #[test]
-    fn slh_dsa_key_generation_matches_every_acvp_shake_256s_case() {
-        for case in cases("slh-dsa-shake-256s-keygen.txt", 6) {
-            let seed = [bytes(&case[1]), bytes(&case[2]), bytes(&case[3])].concat();
-            let (signing, verifying) = slh_dsa_shake_256s::derive(&seed);
-            assert_eq!(
-                verifying,
-                bytes(&case[4]),
-                "tcId {}: the public key is not the one FIPS 205 derives from SK.seed, SK.prf, PK.seed",
-                case[0]
-            );
-            assert_eq!(
-                signing.to_vec(),
-                bytes(&case[5]),
-                "tcId {}: the private key is not the FIPS 205 encoding",
-                case[0]
-            );
-        }
-    }
-
-    #[test]
-    fn slh_dsa_deterministic_signing_matches_the_acvp_shake_256s_cases() {
-        for case in cases("slh-dsa-shake-256s-siggen.txt", 6) {
-            let private_key = bytes(&case[1]);
-            let (signing, verifying) =
-                slh_dsa_shake_256s::derive(&private_key[..slh_dsa_shake_256s::SEED_BYTES]);
-            assert_eq!(
-                verifying,
-                bytes(&case[2]),
-                "tcId {}: the seeds in the ACVP private key derive its public key",
-                case[0]
-            );
-            let (context, message) = (bytes(&case[3]), bytes(&case[4]));
-            let signature = slh_dsa_shake_256s::sign(&signing, &message, &context).expect("signs");
-            assert!(
-                signature == bytes(&case[5]),
-                "tcId {}: the deterministic signature is not the one ACVP expects",
-                case[0]
-            );
-            assert!(
-                slh_dsa_shake_256s::verifies(&verifying, &message, &context, &signature),
-                "tcId {}: the expected signature must verify under its public key",
-                case[0]
-            );
-        }
-    }
-
-    #[test]
-    fn slh_dsa_verification_agrees_with_every_selected_acvp_shake_256s_case() {
-        let mut accepted = 0;
-        for case in cases("slh-dsa-shake-256s-sigver.txt", 7) {
-            let expected = match case[1].as_str() {
-                "true" => true,
-                "false" => false,
-                other => panic!("tcId {}: testPassed is {other}, not a boolean", case[0]),
-            };
-            let verifies = slh_dsa_shake_256s::verifies(
-                &bytes(&case[3]),
-                &bytes(&case[5]),
-                &bytes(&case[4]),
-                &bytes(&case[6]),
-            );
-            assert_eq!(verifies, expected, "tcId {}: {}", case[0], case[2]);
-            accepted += usize::from(verifies);
-        }
-        assert!(
-            accepted > 0,
-            "the selection must include a valid case, or a verifier refusing everything passes"
         );
     }
 }

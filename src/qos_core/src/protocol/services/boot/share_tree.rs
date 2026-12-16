@@ -34,7 +34,7 @@ use crate::protocol::{
 pub const HOLDER_RECEIVING_KEY_DOMAIN: &[u8] =
 	b"qos/share-holder/receiving-key/v1";
 
-/// The domain a holder's signing key (ML-DSA-87 + SLH-DSA-SHAKE-256s + P-521) is digested
+/// The domain a holder's signing key (ML-DSA-87 + SLH-DSA-SHA2-256s + P-521) is digested
 /// under.
 pub const HOLDER_SIGNING_KEY_DOMAIN: &[u8] = b"qos/share-holder/signing-key/v1";
 
@@ -173,7 +173,7 @@ pub struct ShareHolderGroup {
 }
 
 /// The receiving and signing key digests of a Triplet public key: each half, ML-KEM-1024 +
-/// HQC-5 + P-521 then ML-DSA-87 + SLH-DSA-SHAKE-256s + P-521, as SHA3-384 over its domain and
+/// HQC-5 + P-521 then ML-DSA-87 + SLH-DSA-SHA2-256s + P-521, as SHA3-384 over its domain and
 /// the half, each preceded by its length as an 8-byte big-endian integer.
 ///
 /// # Errors

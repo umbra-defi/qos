@@ -3,7 +3,7 @@
 This playbook covers provisioning a YubiKey as a manifest set or share set member.
 
 A member key is a post-quantum hybrid key (ML-KEM-1024 + HQC-5 + ECDH P-521 for
-encryption, ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521 for signing). YubiKey
+encryption, ML-DSA-87 + SLH-DSA-SHA2-256s + ECDSA P-521 for signing). YubiKey
 PIV slots cannot hold these keys, so the key is derived instead of stored: its 32-byte master
 seed is
 

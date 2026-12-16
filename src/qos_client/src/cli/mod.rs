@@ -233,7 +233,7 @@ pub enum Command {
 	InjectAppKey,
 	/// Verify a signature from `qos_hybrid` pair.
 	HybridVerify,
-	/// Sign with a Triplet (ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521) signature from a
+	/// Sign with a Triplet (ML-DSA-87 + SLH-DSA-SHA2-256s + ECDSA P-521) signature from a
 	/// hybrid master seed.
 	HybridSign,
 	/// Encrypt to a `qos_hybrid` public key.

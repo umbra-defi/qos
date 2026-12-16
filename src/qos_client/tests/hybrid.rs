@@ -43,7 +43,7 @@ fn hybrid_sign_verify_roundtrip() {
 	assert_eq!(
 		qos_hex::decode(&signature).unwrap().len(),
 		qos_hybrid::signature_len::<qos_hybrid::Triplet>(),
-		"hybrid-sign must write one hex Triplet signature: ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521"
+		"hybrid-sign must write one hex Triplet signature: ML-DSA-87 + SLH-DSA-SHA2-256s + ECDSA P-521"
 	);
 
 	assert!(

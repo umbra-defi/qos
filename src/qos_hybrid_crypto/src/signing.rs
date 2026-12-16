@@ -1,5 +1,5 @@
 //! The two signing schemes: [`Pair`] (ML-DSA-87 + ECDSA P-521) and [`Triplet`] (ML-DSA-87 +
-//! SLH-DSA-SHAKE-256s + ECDSA P-521). Every member signs and every member must verify.
+//! SLH-DSA-SHA2-256s + ECDSA P-521). Every member signs and every member must verify.
 //!
 //! A [`SigningKey`] comes only from a seed, through [`SigningKey::derive`]; its signing halves are
 //! never encoded. [`SigningKey::sign`] signs a message under a [`Domain`], and
@@ -10,7 +10,7 @@
 //!
 //! Each member signs the 64-byte [`bound_message`]: [`keccak512_fields`] over
 //! [`SIGNATURE_CUSTOMIZATION`], the scheme name, the domain, the whole verifying key and the
-//! message. ML-DSA-87 and SLH-DSA-SHAKE-256s sign it with the domain as their FIPS 204 and FIPS 205
+//! message. ML-DSA-87 and SLH-DSA-SHA2-256s sign it with the domain as their FIPS 204 and FIPS 205
 //! context, both in their deterministic variants. ECDSA P-521 signs it as the digest `z` with a
 //! nonce sampled from KMAC256 keyed by the private scalar over `z`, and emits the low-`s` form;
 //! verification refuses a high-`s` signature, a compressed or off-curve key and the identity.
@@ -22,12 +22,12 @@
 //! # Encoding
 //!
 //! Seeds, verifying keys and signatures concatenate their members in [`Scheme::MEMBERS`] order
-//! with no framing: ML-DSA-87, then SLH-DSA-SHAKE-256s for the triplet, then ECDSA P-521.
+//! with no framing: ML-DSA-87, then SLH-DSA-SHA2-256s for the triplet, then ECDSA P-521.
 //!
 //! | Member             | Seed                               | Verifying key                        | Signature                 |
 //! | ------------------ | ---------------------------------- | ------------------------------------ | ------------------------- |
 //! | ML-DSA-87          | ξ, 32 bytes                        | FIPS 204 `pk`                        | FIPS 204 `σ`              |
-//! | SLH-DSA-SHAKE-256s | `SK.seed ‖ SK.prf ‖ PK.seed`, 96   | `PK.seed ‖ PK.root`, 64              | FIPS 205 `SIG`            |
+//! | SLH-DSA-SHA2-256s  | `SK.seed ‖ SK.prf ‖ PK.seed`, 96   | `PK.seed ‖ PK.root`, 64              | FIPS 205 `SIG`            |
 //! | ECDSA P-521        | 64 bytes, the scalar sampled from it | SEC1 uncompressed `0x04 ‖ x ‖ y`, 133 | `r ‖ s`, big-endian, 132 |
 //!
 //! The P-521 scalar is the first of `KMAC256(seed, counter, 528, S)`, counter a byte from zero and
@@ -60,12 +60,12 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use fips204::ml_dsa_87;
-use slh_dsa::{Shake256s, SigningKey as SlhSigningKey};
+use slh_dsa::{Sha2_256s, SigningKey as SlhSigningKey};
 
 use crate::domain::Domain;
 use crate::error::{Error, Result};
 use crate::hash::{KECCAK512_BYTES, keccak512_fields};
-use crate::members::{ecdsa_p521, ml_dsa, slh_dsa_shake_256s};
+use crate::members::{ecdsa_p521, ml_dsa, slh_dsa_sha2_256s};
 
 /// The first field of every [`bound_message`].
 pub const SIGNATURE_CUSTOMIZATION: &str = "umbra/hybrid-crypto/v2/signature";
@@ -78,8 +78,8 @@ pub const BOUND_MESSAGE_BYTES: usize = KECCAK512_BYTES;
 pub enum Member {
     /// ML-DSA-87 (FIPS 204), pure, deterministic.
     MlDsa87,
-    /// SLH-DSA-SHAKE-256s (FIPS 205), pure, deterministic.
-    SlhDsaShake256s,
+    /// SLH-DSA-SHA2-256s (FIPS 205), pure, deterministic.
+    SlhDsaSha2_256s,
     /// ECDSA over P-521 (FIPS 186-5), deterministic, low-`s`.
     EcdsaP521,
 }
@@ -88,7 +88,7 @@ impl Member {
     const fn seed_bytes(self) -> usize {
         match self {
             Self::MlDsa87 => ml_dsa::SEED_BYTES,
-            Self::SlhDsaShake256s => slh_dsa_shake_256s::SEED_BYTES,
+            Self::SlhDsaSha2_256s => slh_dsa_sha2_256s::SEED_BYTES,
             Self::EcdsaP521 => ecdsa_p521::SEED_BYTES,
         }
     }
@@ -96,7 +96,7 @@ impl Member {
     const fn verifying_key_bytes(self) -> usize {
         match self {
             Self::MlDsa87 => ml_dsa::VERIFYING_KEY_BYTES,
-            Self::SlhDsaShake256s => slh_dsa_shake_256s::VERIFYING_KEY_BYTES,
+            Self::SlhDsaSha2_256s => slh_dsa_sha2_256s::VERIFYING_KEY_BYTES,
             Self::EcdsaP521 => ecdsa_p521::VERIFYING_KEY_BYTES,
         }
     }
@@ -104,7 +104,7 @@ impl Member {
     const fn signature_bytes(self) -> usize {
         match self {
             Self::MlDsa87 => ml_dsa::SIGNATURE_BYTES,
-            Self::SlhDsaShake256s => slh_dsa_shake_256s::SIGNATURE_BYTES,
+            Self::SlhDsaSha2_256s => slh_dsa_sha2_256s::SIGNATURE_BYTES,
             Self::EcdsaP521 => ecdsa_p521::SIGNATURE_BYTES,
         }
     }
@@ -112,7 +112,7 @@ impl Member {
     fn key_decodes(self, verifying_key: &[u8]) -> bool {
         match self {
             Self::MlDsa87 => ml_dsa::key_decodes(verifying_key),
-            Self::SlhDsaShake256s => slh_dsa_shake_256s::key_decodes(verifying_key),
+            Self::SlhDsaSha2_256s => slh_dsa_sha2_256s::key_decodes(verifying_key),
             Self::EcdsaP521 => ecdsa_p521::key_decodes(verifying_key),
         }
     }
@@ -126,8 +126,8 @@ impl Member {
     ) -> bool {
         match self {
             Self::MlDsa87 => ml_dsa::verifies(verifying_key, bound, domain.as_bytes(), signature),
-            Self::SlhDsaShake256s => {
-                slh_dsa_shake_256s::verifies(verifying_key, bound, domain.as_bytes(), signature)
+            Self::SlhDsaSha2_256s => {
+                slh_dsa_sha2_256s::verifies(verifying_key, bound, domain.as_bytes(), signature)
             }
             Self::EcdsaP521 => ecdsa_p521::verifies(verifying_key, bound, signature),
         }
@@ -180,7 +180,7 @@ pub trait Scheme:
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pair;
 
-/// ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA P-521: the scheme for everything an administrator,
+/// ML-DSA-87 + SLH-DSA-SHA2-256s + ECDSA P-521: the scheme for everything an administrator,
 /// committee or holder signs, which stays sound while any one of a lattice, a hash-based or a
 /// classical assumption holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,9 +198,9 @@ impl Scheme for Pair {
 }
 
 impl Scheme for Triplet {
-    const NAME: &'static str = "ML-DSA-87+SLH-DSA-SHAKE-256s+ECDSA-P521";
+    const NAME: &'static str = "ML-DSA-87+SLH-DSA-SHA2-256s+ECDSA-P521";
     const MEMBERS: &'static [Member] =
-        &[Member::MlDsa87, Member::SlhDsaShake256s, Member::EcdsaP521];
+        &[Member::MlDsa87, Member::SlhDsaSha2_256s, Member::EcdsaP521];
     const SEED_BYTES: usize = total(Self::MEMBERS, Part::Seed);
     const VERIFYING_KEY_BYTES: usize = total(Self::MEMBERS, Part::VerifyingKey);
     const SIGNATURE_BYTES: usize = total(Self::MEMBERS, Part::Signature);
@@ -232,7 +232,7 @@ pub fn bound_message<S: Scheme>(
 /// its `Debug` output shows only its verifying key's length.
 pub struct SigningKey<S: Scheme> {
     ml_dsa: ml_dsa_87::PrivateKey,
-    slh_dsa: Option<SlhSigningKey<Shake256s>>,
+    slh_dsa: Option<SlhSigningKey<Sha2_256s>>,
     ecdsa_p521: ecdsa_p521::Key,
     verifying_key: VerifyingKey<S>,
 }
@@ -264,8 +264,8 @@ impl<S: Scheme> SigningKey<S> {
                     ml_dsa = Some(key);
                     public
                 }
-                Member::SlhDsaShake256s => {
-                    let (key, public) = slh_dsa_shake_256s::derive(member_seed);
+                Member::SlhDsaSha2_256s => {
+                    let (key, public) = slh_dsa_sha2_256s::derive(member_seed);
                     slh_dsa = Some(key);
                     public
                 }
@@ -307,10 +307,10 @@ impl<S: Scheme> SigningKey<S> {
         for member in S::MEMBERS {
             let part = match member {
                 Member::MlDsa87 => ml_dsa::sign(&self.ml_dsa, &bound, domain.as_bytes()),
-                Member::SlhDsaShake256s => self
+                Member::SlhDsaSha2_256s => self
                     .slh_dsa
                     .as_ref()
-                    .and_then(|key| slh_dsa_shake_256s::sign(key, &bound, domain.as_bytes())),
+                    .and_then(|key| slh_dsa_sha2_256s::sign(key, &bound, domain.as_bytes())),
                 Member::EcdsaP521 => ecdsa_p521::sign(&self.ecdsa_p521, &bound),
             }
             .ok_or(Error::SigningFailed)?;
@@ -542,7 +542,7 @@ mod tests {
         let mut ecdsa_changed = base;
         ecdsa_changed[Triplet::SEED_BYTES - 1] ^= 1;
         let other = SigningKey::<Triplet>::derive(&ecdsa_changed).expect("derives");
-        let split = ml_dsa::VERIFYING_KEY_BYTES + slh_dsa_shake_256s::VERIFYING_KEY_BYTES;
+        let split = ml_dsa::VERIFYING_KEY_BYTES + slh_dsa_sha2_256s::VERIFYING_KEY_BYTES;
         assert_eq!(
             base_key.verifying_key().as_bytes()[..split],
             other.verifying_key().as_bytes()[..split],
@@ -631,7 +631,7 @@ mod tests {
             .expect("signs");
         let positions = [
             ("ML-DSA-87", 0),
-            ("SLH-DSA-SHAKE-256s", ml_dsa::SIGNATURE_BYTES + 100),
+            ("SLH-DSA-SHA2-256s", ml_dsa::SIGNATURE_BYTES + 100),
             ("ECDSA P-521", Triplet::SIGNATURE_BYTES - 1),
         ];
         for (member, position) in positions {
@@ -774,17 +774,39 @@ mod tests {
     }
 
     #[test]
+    fn the_triplet_slh_dsa_member_is_pure_fips_205_sha2_256s() {
+        let key = triplet_key();
+        let domain = domain("umbra/test/v1/a");
+        let signature = key.sign(&domain, b"message").expect("signs");
+        assert_eq!(
+            key.verifying_key().verify(&domain, b"message", &signature),
+            Ok(())
+        );
+        let bound = bound_message(&domain, key.verifying_key(), b"message");
+        let start = ml_dsa::SIGNATURE_BYTES;
+        let member = &signature.as_bytes()[start..start + slh_dsa_sha2_256s::SIGNATURE_BYTES];
+        let member_key = key
+            .verifying_key()
+            .member(Member::SlhDsaSha2_256s)
+            .expect("a triplet has an SLH-DSA member");
+        assert!(
+            crate::sha2_256s::verifies(&domain, member_key, &bound, member),
+            "the SLH-DSA member verifies as SLH-DSA-SHA2-256s with the domain as its context"
+        );
+    }
+
+    #[test]
     fn each_member_key_is_its_slice_of_the_encoding() {
         let key = triplet_key();
         let bytes = key.verifying_key().as_bytes();
         let ml_dsa_end = ml_dsa::VERIFYING_KEY_BYTES;
-        let slh_dsa_end = ml_dsa_end + slh_dsa_shake_256s::VERIFYING_KEY_BYTES;
+        let slh_dsa_end = ml_dsa_end + slh_dsa_sha2_256s::VERIFYING_KEY_BYTES;
         assert_eq!(
             key.verifying_key().member(Member::MlDsa87),
             Some(&bytes[..ml_dsa_end])
         );
         assert_eq!(
-            key.verifying_key().member(Member::SlhDsaShake256s),
+            key.verifying_key().member(Member::SlhDsaSha2_256s),
             Some(&bytes[ml_dsa_end..slh_dsa_end])
         );
         assert_eq!(
@@ -792,7 +814,7 @@ mod tests {
             Some(&bytes[slh_dsa_end..])
         );
         assert_eq!(
-            pair_key().verifying_key().member(Member::SlhDsaShake256s),
+            pair_key().verifying_key().member(Member::SlhDsaSha2_256s),
             None,
             "a pair has no SLH-DSA member"
         );
