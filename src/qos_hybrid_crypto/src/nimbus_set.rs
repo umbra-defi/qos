@@ -2,7 +2,7 @@
 //! description and set ID (NimbusOS spec S1 to S3) and the set signature (spec H1 to H3).
 //!
 //! A committee member signs on a NimbusOS device with a signing set of exactly one ML-DSA-87, one
-//! SLH-DSA-SHAKE-256s and one Ed25519 key. [`SetDescription`] reads that set and computes its
+//! SLH-DSA-SHA2-256s and one Ed25519 key. [`SetDescription`] reads that set and computes its
 //! [`SetDescription::set_id`]; [`SetSignature::verify`] accepts a signature only when the set ID
 //! matches, the message digest matches and all three members' signatures verify over
 //! [`SetSignature::signed_bytes`]. A set of any other algorithms is refused, even one NimbusOS
@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use sha2::Sha256;
 use sha3::{Digest, Sha3_256};
 
-use crate::members::{ed25519, ml_dsa, slh_dsa_shake_256s};
+use crate::members::{ed25519, ml_dsa, slh_dsa_sha2_256s};
 
 /// The version every NimbusOS transfer format carries in field 0.
 pub const TRANSFER_VERSION: u64 = 1;
@@ -61,7 +61,7 @@ pub enum SetSignatureError {
     Malformed,
     /// Field 0 names a version other than [`TRANSFER_VERSION`].
     UnsupportedVersion,
-    /// The set is not a signing set of exactly one ML-DSA-87, one SLH-DSA-SHAKE-256s and one
+    /// The set is not a signing set of exactly one ML-DSA-87, one SLH-DSA-SHA2-256s and one
     /// Ed25519 key, a key is not its algorithm's length, or a key appears twice.
     UnsupportedSet,
     /// The signature names another set ID, which includes the same keys in another order.
@@ -85,7 +85,7 @@ impl fmt::Display for SetSignatureError {
             Self::Malformed => formatter.write_str("malformed NimbusOS encoding"),
             Self::UnsupportedVersion => formatter.write_str("unsupported NimbusOS format version"),
             Self::UnsupportedSet => {
-                formatter.write_str("set is not exactly ML-DSA-87, SLH-DSA-SHAKE-256s and Ed25519")
+                formatter.write_str("set is not exactly ML-DSA-87, SLH-DSA-SHA2-256s and Ed25519")
             }
             Self::OtherSet => formatter.write_str("signature names another set"),
             Self::SignatureCount => formatter.write_str("signature count is not the member count"),
@@ -107,8 +107,8 @@ pub enum MemberAlgorithm {
     Ed25519,
     /// ML-DSA-87 (FIPS 204), pure, with an empty context.
     MlDsa87,
-    /// SLH-DSA-SHAKE-256s (FIPS 205), pure, with an empty context.
-    SlhDsaShake256s,
+    /// SLH-DSA-SHA2-256s (FIPS 205), pure, with an empty context.
+    SlhDsaSha2_256s,
 }
 
 impl MemberAlgorithm {
@@ -117,7 +117,7 @@ impl MemberAlgorithm {
         match self {
             Self::Ed25519 => 1,
             Self::MlDsa87 => 3,
-            Self::SlhDsaShake256s => 4,
+            Self::SlhDsaSha2_256s => 12,
         }
     }
 
@@ -126,12 +126,12 @@ impl MemberAlgorithm {
         match self {
             Self::Ed25519 => ed25519::VERIFYING_KEY_BYTES,
             Self::MlDsa87 => ml_dsa::VERIFYING_KEY_BYTES,
-            Self::SlhDsaShake256s => slh_dsa_shake_256s::VERIFYING_KEY_BYTES,
+            Self::SlhDsaSha2_256s => slh_dsa_sha2_256s::VERIFYING_KEY_BYTES,
         }
     }
 
     fn from_id(id: u64) -> Option<Self> {
-        [Self::Ed25519, Self::MlDsa87, Self::SlhDsaShake256s]
+        [Self::Ed25519, Self::MlDsa87, Self::SlhDsaSha2_256s]
             .into_iter()
             .find(|algorithm| algorithm.id() == id)
     }
@@ -140,8 +140,8 @@ impl MemberAlgorithm {
         match self {
             Self::Ed25519 => ed25519::verifies(public_key, signed, signature),
             Self::MlDsa87 => ml_dsa::verifies(public_key, signed, &[], signature),
-            Self::SlhDsaShake256s => {
-                slh_dsa_shake_256s::verifies(public_key, signed, &[], signature)
+            Self::SlhDsaSha2_256s => {
+                slh_dsa_sha2_256s::verifies(public_key, signed, &[], signature)
             }
         }
     }
@@ -156,7 +156,7 @@ pub struct SetMember {
     pub public_key: Vec<u8>,
 }
 
-/// A NimbusOS signing set of exactly one ML-DSA-87, one SLH-DSA-SHAKE-256s and one Ed25519 key,
+/// A NimbusOS signing set of exactly one ML-DSA-87, one SLH-DSA-SHA2-256s and one Ed25519 key,
 /// in the order its owner made it. The order is part of the set's ID and fixes which signature
 /// each member makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,7 +176,7 @@ impl SetDescription {
         let each_once = [
             MemberAlgorithm::Ed25519,
             MemberAlgorithm::MlDsa87,
-            MemberAlgorithm::SlhDsaShake256s,
+            MemberAlgorithm::SlhDsaSha2_256s,
         ]
         .iter()
         .all(|algorithm| {
@@ -735,7 +735,7 @@ mod tests {
             Err(SetSignatureError::UnsupportedSet),
             "a second Ed25519 key does not stand in for SLH-DSA"
         );
-        let mut short = member(MemberAlgorithm::SlhDsaShake256s, 3);
+        let mut short = member(MemberAlgorithm::SlhDsaSha2_256s, 3);
         short.public_key.pop();
         assert_eq!(
             SetDescription::new(vec![

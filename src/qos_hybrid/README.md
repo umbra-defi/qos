@@ -12,7 +12,7 @@ and an AES-256-GCM secret.
   message stays confidential while any one of the three holds.
 - **Signing** takes its scheme from the key's role, as a type parameter:
   [`Pair`] (ML-DSA-87 + ECDSA P-521) for the ephemeral and app keys, which sign
-  on every request, and [`Triplet`] (ML-DSA-87 + SLH-DSA-SHAKE-256s + ECDSA
+  on every request, and [`Triplet`] (ML-DSA-87 + SLH-DSA-SHA2-256s + ECDSA
   P-521) for everything an operator, member or quorum key signs. Every member
   must verify, and a key or signature of one scheme never parses as the other.
 - **Attestation** binds a key by its 64-byte Keccak-512 binding digest

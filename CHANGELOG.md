@@ -11,6 +11,18 @@ code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release
 
 ## [Unreleased]
 
+### Breaking
+- The Triplet scheme signs with SLH-DSA-SHA2-256s (FIPS 205) in place of SLH-DSA-SHAKE-256s, as
+  nimbus-core's hybrid-crypto now does. Key and signature lengths are unchanged. The scheme name is
+  `ML-DSA-87+SLH-DSA-SHA2-256s+ECDSA-P521`, so the Triplet signing-seed customization and every
+  Triplet key derived from a master seed change, and a signature made before the change does not
+  verify. NimbusOS set signatures are verified with SLH-DSA-SHA2-256s (algorithm ID 12).
+  `umbra_qos_hybrid_crypto` gains nimbus-core's `sha2_256s` module with the rest of the copy.
+  A client of this version cannot verify an earlier genesis or approval: every member public key
+  is exported again from its seed, manifest and share sets, quorum keys and DR keys are made
+  again, and every namespace re-genesises. The mock ceremony fixtures and the pinned vectors are
+  regenerated.
+
 ## [0.23.0](https://github.com/umbra-defi/qos/compare/umbra-v0.22.0...umbra-v0.23.0) - 2026-12-10
 
 ### Breaking

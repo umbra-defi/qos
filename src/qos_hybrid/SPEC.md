@@ -16,7 +16,7 @@ domain each operation runs under, and how a key is encoded and attested.
 2. **Signing**, in one of two schemes fixed by the key's role:
    - **Pair**: ML-DSA-87 (FIPS 204) and ECDSA P-521 (FIPS 186-5). The
      ephemeral keys and the app key, which sign on every request, use it.
-   - **Triplet**: ML-DSA-87, SLH-DSA-SHAKE-256s (FIPS 205) and ECDSA P-521.
+   - **Triplet**: ML-DSA-87, SLH-DSA-SHA2-256s (FIPS 205) and ECDSA P-521.
      The quorum key, the members' keys, the disaster recovery key and the app
      key minter use it.
    Every member of a scheme must verify. Both sign deterministically.
@@ -37,7 +37,7 @@ DERIVE(seed, S, L) = KMAC256(key = seed, data = "", L, customization = S)
 | --- | --- | --- | --- |
 | Sealing seed | `qos_hybrid/v2/sealing-seed` | 160 | `RecipientKeypair::derive` |
 | Pair signing seed | `qos_hybrid/v2/signing-seed/ML-DSA-87+ECDSA-P521` | 96 | `SigningKey::<Pair>::derive` |
-| Triplet signing seed | `qos_hybrid/v2/signing-seed/ML-DSA-87+SLH-DSA-SHAKE-256s+ECDSA-P521` | 192 | `SigningKey::<Triplet>::derive` |
+| Triplet signing seed | `qos_hybrid/v2/signing-seed/ML-DSA-87+SLH-DSA-SHA2-256s+ECDSA-P521` | 192 | `SigningKey::<Triplet>::derive` |
 | AES-256-GCM key | `qos_hybrid/v2/aes-gcm-256` | 32 | the symmetric scheme |
 
 The scheme's name ends the signing customization, so one master seed gives
@@ -53,7 +53,7 @@ public_key = sealing_public                (8938)
               || p521_point, uncompressed SEC1 (133)
           || verifying_key
                Pair:    ml_dsa_87 (2592) || p521 (133)                    = 2725
-               Triplet: ml_dsa_87 (2592) || slh_dsa_shake_256s (64)
+               Triplet: ml_dsa_87 (2592) || slh_dsa_sha2_256s (64)
                         || p521 (133)                                     = 2789
 
 Pair public key    = 11663 bytes
@@ -94,7 +94,7 @@ DOMAIN(AppKeyMintOrder)  = "qos_hybrid/v2/signature/app-key-mint-order"
 DOMAIN(QuorumKeyForward) = "qos_hybrid/v2/signature/quorum-key-forward"
 
 Pair signature    = ml_dsa_87 (4627) || ecdsa_p521 (132)                       = 4759
-Triplet signature = ml_dsa_87 (4627) || slh_dsa_shake_256s (29792)
+Triplet signature = ml_dsa_87 (4627) || slh_dsa_sha2_256s (29792)
                     || ecdsa_p521 (132)                                        = 34551
 ```
 
