@@ -18,7 +18,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use axum::{
 	Json, Router,
 	body::Bytes,
-	extract::{DefaultBodyLimit, State},
+	extract::{DefaultBodyLimit, State, rejection::BytesRejection},
 	http::StatusCode,
 	response::{Html, IntoResponse},
 	routing::{get, post},
@@ -75,6 +75,18 @@ impl HostServer {
 		}
 	}
 
+	/// The routes of the server. The host stops reading a request body once it
+	/// is longer than `max_body_len`.
+	fn router(&self, state: Arc<QosHostState>, max_body_len: usize) -> Router {
+		Router::new()
+			.route(&self.path(HOST_HEALTH), get(Self::host_health))
+			.route(&self.path(ENCLAVE_HEALTH), get(Self::enclave_health))
+			.route(&self.path(MESSAGE), post(Self::message))
+			.route(&self.path(ENCLAVE_INFO), get(Self::enclave_info))
+			.layer(DefaultBodyLimit::max(max_body_len))
+			.with_state(state)
+	}
+
 	/// Start the server, running indefinitely.
 	///
 	/// # Panics
@@ -88,13 +100,7 @@ impl HostServer {
 
 		let state = Arc::new(QosHostState { enclave_client });
 
-		let app = Router::new()
-			.route(&self.path(HOST_HEALTH), get(Self::host_health))
-			.route(&self.path(ENCLAVE_HEALTH), get(Self::enclave_health))
-			.route(&self.path(MESSAGE), post(Self::message))
-			.route(&self.path(ENCLAVE_INFO), get(Self::enclave_info))
-			.layer(DefaultBodyLimit::disable())
-			.with_state(state);
+		let app = self.router(state, MAX_ENCODED_MSG_LEN);
 
 		println!("HostServer listening on {}", self.addr);
 
@@ -233,16 +239,29 @@ impl HostServer {
 	/// Message route handler.
 	async fn message(
 		State(state): State<Arc<QosHostState>>,
-		encoded_request: Bytes,
+		encoded_request: Result<Bytes, BytesRejection>,
 	) -> impl IntoResponse {
-		if encoded_request.len() > MAX_ENCODED_MSG_LEN {
-			return (
-				StatusCode::BAD_REQUEST,
-				ProtocolMsg::ProtocolErrorResponse(ProtocolError::OversizeMsg)
+		let encoded_request = match encoded_request {
+			Ok(encoded_request) => encoded_request,
+			Err(rejection)
+				if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE =>
+			{
+				return (
+					StatusCode::BAD_REQUEST,
+					ProtocolMsg::ProtocolErrorResponse(
+						ProtocolError::OversizeMsg,
+					)
 					.to_json_wire()
 					.expect("ProtocolMsg can always serialize. qed."),
-			);
-		}
+				);
+			}
+			Err(rejection) => {
+				return (
+					rejection.status(),
+					rejection.body_text().into_bytes(),
+				);
+			}
+		};
 
 		match state.enclave_client.call(&encoded_request).await {
 			Ok(encoded_response) => (StatusCode::OK, encoded_response),
@@ -319,4 +338,61 @@ async fn get_manifest_envelope(
 	};
 
 	Ok(manifest_envelope)
+}
+
+#[cfg(test)]
+mod tests {
+	use tokio::{
+		io::{AsyncReadExt as _, AsyncWriteExt as _},
+		net::{TcpListener, TcpStream},
+	};
+
+	use super::*;
+
+	const TEST_MAX_BODY_LEN: usize = 1024;
+
+	async fn post_message(body_len: usize) -> String {
+		let enclave_address =
+			SocketAddress::new_unix("/tmp/qos-host-body-limit-no-enclave.sock");
+		let timeout = Duration::from_millis(100);
+		let state = Arc::new(QosHostState {
+			enclave_client: SocketClient::single(
+				enclave_address.clone(),
+				timeout,
+			)
+			.unwrap(),
+		});
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let server = HostServer::new(enclave_address, timeout, addr, None);
+		let app = server.router(state, TEST_MAX_BODY_LEN);
+		let serving = tokio::spawn(async move {
+			axum::serve(listener, app).await.unwrap();
+		});
+
+		let mut stream = TcpStream::connect(addr).await.unwrap();
+		let head = format!(
+			"POST /qos{MESSAGE} HTTP/1.1\r\nHost: host\r\nConnection: close\r\nContent-Length: {body_len}\r\n\r\n"
+		);
+		stream.write_all(head.as_bytes()).await.unwrap();
+		stream.write_all(&vec![0; body_len]).await.unwrap();
+		let mut response = String::new();
+		stream.read_to_string(&mut response).await.unwrap();
+		serving.abort();
+		response
+	}
+
+	#[tokio::test]
+	async fn refuses_a_body_over_the_limit() {
+		let response = post_message(TEST_MAX_BODY_LEN + 1).await;
+		assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+		assert!(response.contains("OversizeMsg"), "{response}");
+	}
+
+	#[tokio::test]
+	async fn passes_a_body_at_the_limit_to_the_enclave() {
+		let response = post_message(TEST_MAX_BODY_LEN).await;
+		assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+		assert!(response.contains("EnclaveClient"), "{response}");
+	}
 }

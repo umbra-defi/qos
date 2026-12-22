@@ -22,6 +22,14 @@ code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release
   is exported again from its seed, manifest and share sets, quorum keys and DR keys are made
   again, and every namespace re-genesises. The mock ceremony fixtures and the pinned vectors are
   regenerated.
+- `qos_client generate-file-key` refuses a `--master-seed-path` that already exists instead of
+  replacing the seed in it.
+
+### Fixed
+- `qos_host` stops reading a request body at its 256 MB message limit and answers `OversizeMsg`,
+  instead of holding the whole body first.
+- `qos_client boot-standard` reports the enclave's answer to both envelope encodings when neither
+  boots, so the reason for the refusal is no longer hidden behind the legacy encoding's error.
 
 ## [0.23.0](https://github.com/umbra-defi/qos/compare/umbra-v0.22.0...umbra-v0.23.0) - 2026-12-10
 
