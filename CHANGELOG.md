@@ -11,6 +11,8 @@ code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/umbra-defi/qos/compare/umbra-v0.23.0...umbra-v0.24.0) - 2026-12-23
+
 ### Breaking
 - The Triplet scheme signs with SLH-DSA-SHA2-256s (FIPS 205) in place of SLH-DSA-SHAKE-256s, as
   nimbus-core's hybrid-crypto now does. Key and signature lengths are unchanged. The scheme name is
