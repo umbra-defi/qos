@@ -19,6 +19,9 @@ const PIVOT_HASH_PATH: &str = "/tmp/key-fwd-e2e/pivot-hash-path.txt";
 const USERS: &[&str] = &["user1", "user2", "user3"];
 const TEST_MSG: &str = "test-msg";
 const NEW_ATTESTATION_DOC_PATH: &str = "/tmp/key-fwd-e2e/new_attestation_doc";
+const LIVE_ATTESTATION_DOC_PATH: &str = "/tmp/key-fwd-e2e/live_attestation_doc";
+const LIVE_MANIFEST_ENVELOPE_PATH: &str =
+	"/tmp/key-fwd-e2e/live_manifest_envelope";
 const ENCRYPTED_QUORUM_KEY_PATH: &str = "/tmp/key-fwd-e2e/encrypted_quorum_key";
 const OLD_EPH_PATH: &str = "/tmp/key-fwd-e2e/old_eph.secret";
 const NEW_EPH_PATH: &str = "/tmp/key-fwd-e2e/new_eph.secret";
@@ -130,6 +133,50 @@ async fn key_fwd_e2e() {
 				MANIFEST_ENVELOPE_PATH,
 				"--attestation-doc-path",
 				NEW_ATTESTATION_DOC_PATH,
+				"--encrypted-quorum-key-path",
+				ENCRYPTED_QUORUM_KEY_PATH,
+				"--host-port",
+				&old_host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+
+	// A client that lost the boot's answer asks the waiting enclave again and
+	// exports to it with that answer.
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"get-attestation-doc",
+				"--attestation-doc-path",
+				LIVE_ATTESTATION_DOC_PATH,
+				"--manifest-envelope-path",
+				LIVE_MANIFEST_ENVELOPE_PATH,
+				"--host-port",
+				&new_host_port.to_string(),
+				"--host-ip",
+				LOCAL_HOST,
+			])
+			.spawn()
+			.unwrap()
+			.wait()
+			.unwrap()
+			.success()
+	);
+	fs::remove_file(ENCRYPTED_QUORUM_KEY_PATH).unwrap();
+	assert!(
+		Command::new(integration::QOS_CLIENT_PATH)
+			.args([
+				"export-key",
+				"--manifest-envelope-path",
+				MANIFEST_ENVELOPE_PATH,
+				"--attestation-doc-path",
+				LIVE_ATTESTATION_DOC_PATH,
 				"--encrypted-quorum-key-path",
 				ENCRYPTED_QUORUM_KEY_PATH,
 				"--host-port",

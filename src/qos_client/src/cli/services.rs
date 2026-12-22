@@ -392,7 +392,8 @@ impl PairOrYubi {
 	}
 }
 
-/// Generate a Setup Key for use in the Genesis ceremony.
+/// Generate a Setup Key for use in the Genesis ceremony. An existing file at
+/// `master_secret_path` is never replaced: the seed in it cannot be made again.
 #[allow(clippy::missing_panics_doc)]
 pub fn generate_file_key<P: AsRef<Path>>(
 	master_secret_path: P,
@@ -1851,13 +1852,14 @@ fn boot_standard_attestation_doc_with_fallback(
 		manifest_envelope: Box::new(JsonBytes::new(manifest_envelope)),
 		pivot,
 	};
-	if let Ok(ProtocolMsg::BootStandardResponse {
-		nsm_response: NsmResponse::Attestation { document },
-		ephemeral_public_key,
-	}) = request::post_borsh(uri, &req)
-	{
-		return Ok((document, ephemeral_public_key));
-	}
+	let json_envelope_error = match request::post_borsh(uri, &req) {
+		Ok(ProtocolMsg::BootStandardResponse {
+			nsm_response: NsmResponse::Attestation { document },
+			ephemeral_public_key,
+		}) => return Ok((document, ephemeral_public_key)),
+		Ok(r) => format!("{r:?}"),
+		Err(err) => err,
+	};
 
 	let ProtocolMsg::BootStandardJsonEnvelopeRequest {
 		manifest_envelope,
@@ -1872,14 +1874,17 @@ fn boot_standard_attestation_doc_with_fallback(
 		manifest_envelope: Box::new(manifest_envelope.into_inner()),
 		pivot,
 	};
-	match request::post_borsh(uri, &req) {
+	let legacy_error = match request::post_borsh(uri, &req) {
 		Ok(ProtocolMsg::BootStandardResponse {
 			nsm_response: NsmResponse::Attestation { document },
 			ephemeral_public_key,
-		}) => Ok((document, ephemeral_public_key)),
-		Ok(r) => Err(Error::UnexpectedProtocolMsgResponse(format!("{r:?}"))),
-		Err(err) => Err(Error::UnexpectedProtocolMsgResponse(err)),
-	}
+		}) => return Ok((document, ephemeral_public_key)),
+		Ok(r) => format!("{r:?}"),
+		Err(err) => err,
+	};
+	Err(Error::UnexpectedProtocolMsgResponse(format!(
+		"JSON envelope: {json_envelope_error}; legacy envelope: {legacy_error}"
+	)))
 }
 
 pub(crate) fn boot_standard<P: AsRef<Path>>(
@@ -3269,11 +3274,17 @@ fn write_secret_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 	write_owner_only(path, buf, item_name, nix::libc::O_NOFOLLOW);
 }
 
-/// Write `buf` to `path` readable by its owner only, wherever `path` is: for
-/// a file-held key meant to outlive the session, such as an operator's
-/// identity seed.
+/// Write `buf` to a new file at `path` readable by its owner only, wherever
+/// `path` is: for a file-held key meant to outlive the session, such as an
+/// operator's identity seed. Panics if `path` already exists.
 fn write_key_file_with_msg(path: &Path, buf: &[u8], item_name: &str) {
-	write_owner_only(path, buf, item_name, 0);
+	assert!(
+		fs::symlink_metadata(path).is_err(),
+		"Refusing to write {item_name}: {} already exists. Move it away first \
+		 if it is no longer needed",
+		path.display()
+	);
+	write_owner_only(path, buf, item_name, nix::libc::O_EXCL);
 }
 
 fn write_owner_only(path: &Path, buf: &[u8], item_name: &str, open_flags: i32) {
@@ -3343,8 +3354,8 @@ mod tests {
 	use std::vec;
 
 	use qos_core::protocol::{
-		QosHash,
-		msg::ProtocolMsgEncoding,
+		ProtocolError, QosHash,
+		msg::{ProtocolMsg, ProtocolMsgEncoding},
 		services::boot::{
 			Approval, DnsConfig, Manifest, ManifestEnvelope,
 			ManifestEnvelopeV2, ManifestSet, ManifestV2, ManifestVersion,
@@ -3363,6 +3374,85 @@ mod tests {
 		proxy_re_encrypt_share_human_verifications,
 		proxy_re_encrypt_share_programmatic_verifications,
 	};
+
+	#[test]
+	fn generate_file_key_keeps_an_existing_seed() {
+		let dir = PathWrapper::from(
+			"/tmp/qos-client-generate-file-key-existing-seed",
+		);
+		std::fs::create_dir_all(&*dir).unwrap();
+		let seed = std::path::Path::new(&*dir).join("seed.secret");
+		let public = std::path::Path::new(&*dir).join("seed.pub");
+
+		super::generate_file_key(&seed, &public);
+		let first_seed = std::fs::read(&seed).unwrap();
+		let first_public = std::fs::read(&public).unwrap();
+		assert!(!first_seed.is_empty());
+
+		let second = std::panic::catch_unwind(|| {
+			super::generate_file_key(&seed, &public);
+		});
+		assert!(second.is_err());
+		assert_eq!(std::fs::read(&seed).unwrap(), first_seed);
+		assert_eq!(std::fs::read(&public).unwrap(), first_public);
+	}
+
+	/// Answers one HTTP request per entry of `answers`, in order.
+	fn serve_answers(answers: Vec<ProtocolMsg>) -> String {
+		use std::io::{BufRead as _, Read as _, Write as _};
+
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let uri = format!("http://{}", listener.local_addr().unwrap());
+		std::thread::spawn(move || {
+			for answer in answers {
+				let (mut stream, _) = listener.accept().unwrap();
+				let mut reader =
+					std::io::BufReader::new(stream.try_clone().unwrap());
+				let mut body_len = 0;
+				loop {
+					let mut line = String::new();
+					reader.read_line(&mut line).unwrap();
+					let line = line.trim().to_ascii_lowercase();
+					if let Some(len) = line.strip_prefix("content-length:") {
+						body_len = len.trim().parse().unwrap();
+					}
+					if line.is_empty() {
+						break;
+					}
+				}
+				reader.read_exact(&mut vec![0; body_len]).unwrap();
+				let body = answer.to_wire(ProtocolMsgEncoding::Borsh).unwrap();
+				write!(
+					stream,
+					"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+					body.len()
+				)
+				.unwrap();
+				stream.write_all(&body).unwrap();
+			}
+		});
+		uri
+	}
+
+	#[test]
+	fn boot_standard_reports_the_refusal_of_both_envelopes() {
+		let uri = serve_answers(vec![
+			ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::BadShareSetApprovals,
+			),
+			ProtocolMsg::ProtocolErrorResponse(ProtocolError::InvalidMsg),
+		]);
+		let Setup { manifest_envelope, .. } = setup();
+		let error = super::boot_standard_attestation_doc_with_fallback(
+			&uri,
+			manifest_envelope,
+			vec![],
+		)
+		.unwrap_err();
+		let report = format!("{error:?}");
+		assert!(report.contains("BadShareSetApprovals"), "{report}");
+		assert!(report.contains("InvalidMsg"), "{report}");
+	}
 
 	struct Setup {
 		manifest: VersionedManifest,
