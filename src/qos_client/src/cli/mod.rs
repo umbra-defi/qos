@@ -395,7 +395,7 @@ impl Command {
 	fn share_set_dir_token() -> Token {
 		Token::new(
 			SHARE_SET_DIR,
-			"Directory with public keys for members of the share set. Share groups are named by path: `<group>.quorum_threshold` declares a group, `<group>.<alias>.pub` a member of it.",
+			"Directory with public keys for members of the share set. Share groups are named by path: `<group>.quorum_threshold` declares a group, `<group>.<alias>.pub` a member of it. Use your own copy, not one from whoever serves the ceremony.",
 		)
 		.takes_value(true)
 		.required(true)
@@ -598,9 +598,12 @@ impl Command {
 		.required(true)
 	}
 	fn dr_key_path_token() -> Token {
-		Token::new(DR_KEY_PATH, "Path to a DR key certificate")
-			.takes_value(true)
-			.required(false)
+		Token::new(
+			DR_KEY_PATH,
+			"Path to your own copy of the DR key certificate",
+		)
+		.takes_value(true)
+		.required(false)
 	}
 	fn yubikey_salt_path_token() -> Token {
 		Token::new(
@@ -736,6 +739,8 @@ impl Command {
 			.token(Self::share_path_token())
 			.token(Self::alias_token())
 			.token(Self::namespace_dir_token())
+			.token(Self::share_set_dir_token())
+			.token(Self::dr_key_path_token())
 			.token(Self::qos_release_dir_token())
 			.token(Self::pcr3_preimage_path_token())
 			.token(Self::unsafe_skip_attestation_token())
@@ -1735,6 +1740,8 @@ mod handlers {
 			share_path: opts.share_path(),
 			alias: opts.alias(),
 			namespace_dir: opts.namespace_dir(),
+			share_set_dir: opts.share_set_dir(),
+			dr_key_path: opts.dr_key_path(),
 			qos_release_dir_path: opts.qos_release_dir(),
 			pcr3_preimage_path: opts.pcr3_preimage_path(),
 			unsafe_skip_attestation: opts.unsafe_skip_attestation(),
