@@ -11,6 +11,8 @@ code, so an unprefixed `v0.17.0` or `qos_core-v0.17.0` names an upstream release
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/umbra-defi/qos/compare/umbra-v0.24.0...umbra-v0.25.0) - 2026-12-23
+
 ### Breaking
 - `qos_client after-genesis` takes the holder's own `--share-set-dir`, and `--dr-key-path` when the
   genesis has a DR key. It refuses a genesis output for any other share set or DR key before it
