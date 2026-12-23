@@ -736,6 +736,8 @@ impl Command {
 			.token(Self::share_path_token())
 			.token(Self::alias_token())
 			.token(Self::namespace_dir_token())
+			.token(Self::share_set_dir_token())
+			.token(Self::dr_key_path_token())
 			.token(Self::qos_release_dir_token())
 			.token(Self::pcr3_preimage_path_token())
 			.token(Self::unsafe_skip_attestation_token())
@@ -1735,6 +1737,8 @@ mod handlers {
 			share_path: opts.share_path(),
 			alias: opts.alias(),
 			namespace_dir: opts.namespace_dir(),
+			share_set_dir: opts.share_set_dir(),
+			dr_key_path: opts.dr_key_path(),
 			qos_release_dir_path: opts.qos_release_dir(),
 			pcr3_preimage_path: opts.pcr3_preimage_path(),
 			unsafe_skip_attestation: opts.unsafe_skip_attestation(),

@@ -104,6 +104,24 @@ async fn genesis_e2e() {
 		Path::new(&*genesis_dir).join("quorum_threshold");
 	fs::write(quorum_threshold_path, b"2\n").unwrap();
 
+	// Each holder keeps its own copy of the share set, away from the files the
+	// genesis writes
+	let holder_share_set_dir = tmp_dir.join("holder-share-set");
+	let other_share_set_dir = tmp_dir.join("other-share-set");
+	for (dir, set_threshold) in
+		[(&holder_share_set_dir, "2\n"), (&other_share_set_dir, "3\n")]
+	{
+		fs::create_dir_all(dir).unwrap();
+		for public in [
+			&user1_public_share_key,
+			&user2_public_share_key,
+			&user3_public_share_key,
+		] {
+			fs::copy(genesis_dir.join(public), dir.join(public)).unwrap();
+		}
+		fs::write(dir.join("quorum_threshold"), set_threshold).unwrap();
+	}
+
 	// -- ENCLAVE start enclave
 	let mut _enclave_child_process: ChildWrapper =
 		Command::new(integration::QOS_CORE_PATH)
@@ -228,7 +246,7 @@ async fn genesis_e2e() {
 	for user in [&user1, &user2, &user3] {
 		let share_path = personal_dir(user).join(format!("{user}.share"));
 		let secret_path = personal_dir(user).join(format!("{user}.secret"));
-		assert!(
+		let after_genesis = |share_set_dir: &Path, dr_key: &[&str]| {
 			Command::new(integration::QOS_CLIENT_PATH)
 				.args([
 					"after-genesis",
@@ -240,18 +258,29 @@ async fn genesis_e2e() {
 					user,
 					"--namespace-dir",
 					genesis_dir.to_str().unwrap(),
+					"--share-set-dir",
+					share_set_dir.to_str().unwrap(),
 					"--qos-release-dir",
 					QOS_DIST_DIR,
 					"--pcr3-preimage-path",
 					"./mock/pcr3-preimage.txt",
-					"--unsafe-skip-attestation"
+					"--unsafe-skip-attestation",
 				])
+				.args(dr_key)
 				.spawn()
 				.unwrap()
 				.wait()
 				.unwrap()
 				.success()
-		);
+		};
+		let expected_dr_key = ["--dr-key-path", DR_KEY_PUBLIC_PATH];
+
+		// A DR key or a share set the holder did not expect leaves no share
+		assert!(!after_genesis(&holder_share_set_dir, &[]));
+		assert!(!after_genesis(&other_share_set_dir, &expected_dr_key));
+		assert!(!share_path.exists());
+
+		assert!(after_genesis(&holder_share_set_dir, &expected_dr_key));
 
 		let share_key_path =
 			Path::new(&personal_dir(user)).join(format!("{user}.secret"));

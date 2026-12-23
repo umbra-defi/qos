@@ -461,6 +461,35 @@ pub(crate) struct BootGenesisArgs<'a, P: AsRef<Path>> {
 	pub dr_key_path: Option<P>,
 }
 
+fn read_dr_key<P: AsRef<Path>>(
+	dr_key_path: Option<P>,
+) -> Result<Option<Vec<u8>>, Error> {
+	dr_key_path
+		.map(|path| {
+			TripletPublic::from_hex_file(path)
+				.map(|public| public.to_bytes())
+				.map_err(Error::FailedToReadDrKey)
+		})
+		.transpose()
+}
+
+/// Checks a genesis output is for exactly this Genesis Set and DR key, and
+/// wraps the quorum key to a DR key only if one is expected.
+fn check_genesis_request(
+	genesis_set: &GenesisSet,
+	dr_key: Option<&[u8]>,
+	genesis_output: &GenesisOutput,
+) -> Result<(), Error> {
+	if genesis_output.set != *genesis_set
+		|| genesis_output.dr_key.as_deref() != dr_key
+		|| genesis_output.dr_key_wrapped_quorum_key.is_some()
+			!= dr_key.is_some()
+	{
+		return Err(Error::GenesisOutputDoesNotMatchRequest);
+	}
+	Ok(())
+}
+
 /// Checks a genesis output deals one shard per member of the whole tree, in its
 /// order, and an envelope dealt over that tree.
 fn check_genesis_output(
@@ -497,13 +526,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 	}: BootGenesisArgs<P>,
 ) -> Result<(), Error> {
 	let genesis_set = get_genesis_set(&share_set_dir);
-	let dr_key = if let Some(p) = dr_key_path {
-		let public = TripletPublic::from_hex_file(p)
-			.map_err(Error::FailedToReadDrKey)?;
-		Some(public.to_bytes())
-	} else {
-		None
-	};
+	let dr_key = read_dr_key(dr_key_path)?;
 
 	let req = ProtocolMsg::BootGenesisRequest {
 		set: genesis_set.clone(),
@@ -519,9 +542,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 			} => (document, genesis_output),
 			r => panic!("Unexpected response: {r:?}"),
 		};
-	if genesis_output.set != genesis_set || genesis_output.dr_key != dr_key {
-		return Err(Error::GenesisOutputDoesNotMatchRequest);
-	}
+	check_genesis_request(&genesis_set, dr_key.as_deref(), &genesis_output)?;
 	let quorum_key =
 		TripletPublic::from_bytes(&genesis_output.quorum_key).unwrap();
 	let attestation_doc =
@@ -679,6 +700,11 @@ pub(crate) struct AfterGenesisArgs<P: AsRef<Path>> {
 	pub share_path: P,
 	pub alias: String,
 	pub namespace_dir: P,
+	/// The holder's own copy of the share set, not one served with the genesis
+	/// output.
+	pub share_set_dir: P,
+	/// The DR key the holder expects the quorum key to be wrapped to, if any.
+	pub dr_key_path: Option<P>,
 	pub qos_release_dir_path: P,
 	pub pcr3_preimage_path: P,
 	pub unsafe_skip_attestation: bool,
@@ -691,6 +717,8 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 		share_path,
 		alias,
 		namespace_dir,
+		share_set_dir,
+		dr_key_path,
 		qos_release_dir_path,
 		pcr3_preimage_path,
 		unsafe_skip_attestation,
@@ -742,6 +770,11 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 			&extract_pcr3(pcr3_preimage_path),
 		)?;
 	}
+
+	let genesis_set = get_genesis_set(&share_set_dir);
+	let dr_key = read_dr_key(dr_key_path)?;
+	check_genesis_request(&genesis_set, dr_key.as_deref(), &genesis_output)?;
+	check_genesis_output(&genesis_set, &genesis_output)?;
 
 	// Get the members specific output based on alias & setup key
 	let share_key_public = pair.public_key_bytes()?;
@@ -3395,6 +3428,55 @@ mod tests {
 		assert!(second.is_err());
 		assert_eq!(std::fs::read(&seed).unwrap(), first_seed);
 		assert_eq!(std::fs::read(&public).unwrap(), first_public);
+	}
+
+	#[test]
+	fn genesis_output_must_be_for_the_expected_set_and_dr_key() {
+		use qos_core::protocol::services::genesis::{
+			GenesisOutput, GenesisSet,
+		};
+
+		let set = |threshold| GenesisSet {
+			members: vec![],
+			threshold,
+			groups: vec![],
+		};
+		let output =
+			|dr_key: Option<&[u8]>, wrapped: Option<&[u8]>| GenesisOutput {
+				set: set(2),
+				dr_key: dr_key.map(<[u8]>::to_vec),
+				quorum_key: vec![],
+				member_outputs: vec![],
+				envelope: vec![],
+				recovery_permutations: vec![],
+				dr_key_wrapped_quorum_key: wrapped.map(<[u8]>::to_vec),
+				quorum_key_hash: [0; 64],
+				test_message_ciphertext: vec![],
+				test_message_signature: vec![],
+				test_message: vec![],
+			};
+		let accepts = |expected_threshold, expected_dr_key, output| {
+			super::check_genesis_request(
+				&set(expected_threshold),
+				expected_dr_key,
+				&output,
+			)
+			.is_ok()
+		};
+		let ours: Option<&[u8]> = Some(b"ours");
+		let theirs: Option<&[u8]> = Some(b"theirs");
+		let wrapped: Option<&[u8]> = Some(b"wrapped");
+
+		assert!(accepts(2, None, output(None, None)));
+		assert!(accepts(2, ours, output(ours, wrapped)));
+
+		assert!(!accepts(3, None, output(None, None)));
+		assert!(!accepts(2, None, output(theirs, wrapped)));
+		assert!(!accepts(2, None, output(theirs, None)));
+		assert!(!accepts(2, None, output(None, wrapped)));
+		assert!(!accepts(2, ours, output(theirs, wrapped)));
+		assert!(!accepts(2, ours, output(None, None)));
+		assert!(!accepts(2, ours, output(ours, None)));
 	}
 
 	/// Answers one HTTP request per entry of `answers`, in order.
