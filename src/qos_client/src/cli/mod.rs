@@ -395,7 +395,7 @@ impl Command {
 	fn share_set_dir_token() -> Token {
 		Token::new(
 			SHARE_SET_DIR,
-			"Directory with public keys for members of the share set. Share groups are named by path: `<group>.quorum_threshold` declares a group, `<group>.<alias>.pub` a member of it.",
+			"Directory with public keys for members of the share set. Share groups are named by path: `<group>.quorum_threshold` declares a group, `<group>.<alias>.pub` a member of it. Use your own copy, not one from whoever serves the ceremony.",
 		)
 		.takes_value(true)
 		.required(true)
@@ -598,9 +598,12 @@ impl Command {
 		.required(true)
 	}
 	fn dr_key_path_token() -> Token {
-		Token::new(DR_KEY_PATH, "Path to a DR key certificate")
-			.takes_value(true)
-			.required(false)
+		Token::new(
+			DR_KEY_PATH,
+			"Path to your own copy of the DR key certificate",
+		)
+		.takes_value(true)
+		.required(false)
 	}
 	fn yubikey_salt_path_token() -> Token {
 		Token::new(
